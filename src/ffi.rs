@@ -78,10 +78,8 @@ pub extern "C" fn sss_start_video_recording(video_path: *const c_char) -> u64 {
 pub extern "C" fn sss_stop_recording(id: u64, format: i32, path: *const c_char) -> i32 {
     std::panic::catch_unwind(|| {
         // 引数の検査は録音を取り出す前に行う。不正な引数では録音を止めない。
-        let save: SaveFn = match format {
-            SSS_FORMAT_WAV => save_wav,
-            SSS_FORMAT_MP3 => save_mp3,
-            _ => return SSS_ERR_INVALID_FORMAT,
+        let Some(save) = save_fn(format) else {
+            return SSS_ERR_INVALID_FORMAT;
         };
         let Some(path) = path_from_c(path) else {
             return SSS_ERR_INVALID_PATH;
@@ -93,6 +91,31 @@ pub extern "C" fn sss_stop_recording(id: u64, format: i32, path: *const c_char) 
         let channels = recording.channels;
         let samples = stop_recording(recording);
         match save(&samples, sample_rate, channels, path) {
+            Ok(()) => SSS_OK,
+            Err(_) => SSS_ERR_SAVE_FAILED,
+        }
+    })
+    .unwrap_or(SSS_ERR_PANIC)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sss_stop_video_recording(id: u64, format: i32, sound_path: *const c_char) -> i32 {
+    std::panic::catch_unwind(|| {
+        let Some(save) = save_fn(format) else {
+            return SSS_ERR_INVALID_FORMAT;
+        };
+        let Some(sound_path) = path_from_c(sound_path) else {
+            return SSS_ERR_INVALID_PATH;
+        };
+        let Some(recording) = VIDEO_RECORDINGS.lock().unwrap().remove(&id) else {
+            return SSS_ERR_INVALID_ID;
+        };
+        let sample_rate = recording.sample_rate;
+        let channels = recording.channels;
+        let Ok(samples) = stop_video_recording(recording) else {
+            return SSS_ERR_CAPTURE_FAILED;
+        };
+        match save(&samples, sample_rate, channels, sound_path) {
             Ok(()) => SSS_OK,
             Err(_) => SSS_ERR_SAVE_FAILED,
         }
@@ -119,6 +142,14 @@ pub extern "C" fn sss_capture_primary_monitor(path: *const c_char) -> i32 {
 }
 
 type SaveFn = fn(&[f32], u32, u16, &Path) -> Result<(), Box<dyn std::error::Error>>;
+
+fn save_fn(format: i32) -> Option<SaveFn> {
+    match format {
+        SSS_FORMAT_WAV => Some(save_wav),
+        SSS_FORMAT_MP3 => Some(save_mp3),
+        _ => None,
+    }
+}
 
 // C文字列をパスにする。NULLかUTF-8でなければNoneを返す。
 // NULLでないポインタは、呼び出し側がNUL終端の文字列を渡している契約で読む。
