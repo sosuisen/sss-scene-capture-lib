@@ -31,8 +31,8 @@ use windows_capture::settings::Settings;
 use windows_capture::window::Window;
 use xcap::image::RgbaImage;
 
-const FRAME_RATE: u32 = 30;
-const VIDEO_BITRATE: u32 = 15_000_000;
+const FRAME_RATE: u32 = 60;
+const VIDEO_BITRATE: u32 = 30_000_000;
 const PCM_CHANNELS: usize = 2;
 const PCM_BITS: u32 = 16;
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
