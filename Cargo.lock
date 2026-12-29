@@ -2060,6 +2060,7 @@ dependencies = [
  "cpal",
  "hound",
  "rusty_mp3",
+ "windows",
  "windows-capture",
  "xcap",
 ]

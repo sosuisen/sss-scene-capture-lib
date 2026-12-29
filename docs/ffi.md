@@ -12,6 +12,7 @@
 | `u64 sss_start_window_video_recording(i64 window, const char* video_path)` | `window`のウィンドウの映像とシステムサウンドを、`video_path`のMP4に録り始め、IDを返す。0は失敗 |
 | `i32 sss_capture_window(i64 window, const char* path)` | `window`のウィンドウをPNGとして`path`に保存する。0は成功 |
 | `usize sss_list_windows(char* buffer, usize capacity)` | 録れるウィンドウの一覧を`buffer`に書き、必要なバイト数を返す |
+| `i32 sss_crop_video(const char* source_path, u64 start_ms, u64 end_ms, const char* video_path, const char* sound_path)` | 動画の`start_ms`から`end_ms`までを、`video_path`のMP4と`sound_path`のMP3に切り出す。0は成功 |
 | `i32 sss_stop_video_recording(u64 id, i32 format, const char* sound_path)` | IDの録画を止めてMP4を閉じ、サウンドを`sound_path`に保存する。0は成功 |
 
 `format`は`0`がWAV、`1`がMP3である。`path`はUTF-8のNUL終端文字列である。
@@ -33,6 +34,12 @@
 `window`は、WindowsのHWNDの値である。`sss_list_windows`で得る。
 `sss_list_windows`は、1つのウィンドウを`ハンドル（10進数）＋タブ＋タイトル＋改行`の1行として、UTF-8のNUL終端文字列で書く。
 戻り値は、NULを含む必要なバイト数である。`buffer`がNULLか、`capacity`が足りないときは、何も書かない。
+`sss_crop_video`は、Windowsのメディア合成（`Windows.Media.Editing`）で動画をエンコードし直す。位置はミリ秒である。
+解像度、フレームレート、ビットレートは、元の動画に合わせる。MP3は、切り出した範囲の音声から作る。
+`end_ms`が動画の長さを超えるときは、動画のラストまでを切り出す。`end_ms`が`start_ms`以下のとき、または動画を開けないときは、`4`を返す。
+出力のパスに元の動画と同じパスを渡してはならない。別のファイルに書き、呼び出し側が置き換える。
+この関数は、切り出しが終わるまで戻らない。
+
 先に`sss_list_windows(NULL, 0)`で大きさを調べ、それより大きいバッファで呼び直す。ウィンドウは2回の呼び出しの間に増えることがあるので、戻り値が`capacity`を超えたら、もう一度呼ぶ。
 `sss_start_window_video_recording`のIDも、`sss_stop_video_recording`で止める。
 

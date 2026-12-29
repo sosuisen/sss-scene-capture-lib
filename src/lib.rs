@@ -383,5 +383,6 @@ pub(crate) mod tests {
     }
 }
 
+pub mod crop;
 pub mod ffi;
 pub mod video;

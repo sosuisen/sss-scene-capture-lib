@@ -27,3 +27,12 @@ chrono = "0.4"
 hound = "3.5"
 rusty_mp3 = "0.8"
 windows-capture = "2.0.1"
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Editing",
+    "Media_MediaProperties",
+    "Media_Transcoding",
+    "Storage",
+    "Storage_Search",
+] }

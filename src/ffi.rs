@@ -2,6 +2,7 @@
 
 use crate::Recording;
 use crate::capture_primary_monitor;
+use crate::crop::crop_video;
 use crate::save_image;
 use crate::save_mp3;
 use crate::save_wav;
@@ -21,6 +22,7 @@ use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 // 録音のレジストリ。所有権はここにあり、呼び出し側はIDの数値だけを持つ。
 static RECORDINGS: LazyLock<Mutex<HashMap<u64, Recording>>> =
@@ -127,6 +129,32 @@ pub extern "C" fn sss_capture_window(window: i64, path: *const c_char) -> i32 {
             return SSS_ERR_CAPTURE_FAILED;
         };
         match save_image(&image, path) {
+            Ok(()) => SSS_OK,
+            Err(_) => SSS_ERR_SAVE_FAILED,
+        }
+    })
+    .unwrap_or(SSS_ERR_PANIC)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sss_crop_video(
+    source_path: *const c_char,
+    start_ms: u64,
+    end_ms: u64,
+    video_path: *const c_char,
+    sound_path: *const c_char,
+) -> i32 {
+    std::panic::catch_unwind(|| {
+        let (Some(source), Some(video), Some(sound)) = (
+            path_from_c(source_path),
+            path_from_c(video_path),
+            path_from_c(sound_path),
+        ) else {
+            return SSS_ERR_INVALID_PATH;
+        };
+        let start = Duration::from_millis(start_ms);
+        let end = Duration::from_millis(end_ms);
+        match crop_video(source, start, end, video, sound) {
             Ok(()) => SSS_OK,
             Err(_) => SSS_ERR_SAVE_FAILED,
         }
@@ -553,5 +581,64 @@ mod tests {
 
         assert_eq!(missing, 0);
         assert_eq!(null_path, 0);
+    }
+
+    // sss_crop_videoは、動画とMP3を指定パスに書き、SSS_OKを返す。
+    #[test]
+    fn sss_crop_video_writes_the_video_and_the_sound() {
+        let dir = std::env::temp_dir().join("sss_ffi_test_crop");
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = CString::new(dir.join("source.mp4").to_str().unwrap()).unwrap();
+        let sound = CString::new(dir.join("source.wav").to_str().unwrap()).unwrap();
+        let video_out = CString::new(dir.join("cropped.mp4").to_str().unwrap()).unwrap();
+        let sound_out = CString::new(dir.join("cropped.mp3").to_str().unwrap()).unwrap();
+        {
+            let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+            let id = sss_start_video_recording(source.as_ptr());
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            sss_stop_video_recording(id, SSS_FORMAT_WAV, sound.as_ptr());
+        }
+
+        let code = sss_crop_video(
+            source.as_ptr(),
+            500,
+            1500,
+            video_out.as_ptr(),
+            sound_out.as_ptr(),
+        );
+
+        let video_size = std::fs::metadata(dir.join("cropped.mp4")).map(|m| m.len());
+        let sound_size = std::fs::metadata(dir.join("cropped.mp3")).map(|m| m.len());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(code, SSS_OK);
+        assert!(video_size.unwrap() > 0);
+        assert!(sound_size.unwrap() > 0);
+    }
+
+    // sss_crop_videoは、NULLのパスではSSS_ERR_INVALID_PATHを、切り出せないときはSSS_ERR_SAVE_FAILEDを返す。
+    #[test]
+    fn sss_crop_video_returns_an_error_for_a_null_path_or_a_missing_video() {
+        let dir = std::env::temp_dir();
+        let missing = CString::new(dir.join("sss_ffi_no_such.mp4").to_str().unwrap()).unwrap();
+        let video_out = CString::new(dir.join("sss_ffi_unused.mp4").to_str().unwrap()).unwrap();
+        let sound_out = CString::new(dir.join("sss_ffi_unused.mp3").to_str().unwrap()).unwrap();
+
+        let null_path = sss_crop_video(
+            std::ptr::null(),
+            0,
+            1000,
+            video_out.as_ptr(),
+            sound_out.as_ptr(),
+        );
+        let no_video = sss_crop_video(
+            missing.as_ptr(),
+            0,
+            1000,
+            video_out.as_ptr(),
+            sound_out.as_ptr(),
+        );
+
+        assert_eq!(null_path, SSS_ERR_INVALID_PATH);
+        assert_eq!(no_video, SSS_ERR_SAVE_FAILED);
     }
 }
