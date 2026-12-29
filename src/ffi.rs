@@ -7,6 +7,9 @@ use crate::save_mp3;
 use crate::save_wav;
 use crate::start_recording;
 use crate::stop_recording;
+use crate::video::VideoRecording;
+use crate::video::start_video_recording;
+use crate::video::stop_video_recording;
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::ffi::c_char;
@@ -18,6 +21,9 @@ use std::sync::atomic::Ordering;
 
 // 録音のレジストリ。所有権はここにあり、呼び出し側はIDの数値だけを持つ。
 static RECORDINGS: LazyLock<Mutex<HashMap<u64, Recording>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+static VIDEO_RECORDINGS: LazyLock<Mutex<HashMap<u64, VideoRecording>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 // IDは1から単調増加で、再利用しない。0は失敗を表すために予約する。
@@ -51,15 +57,29 @@ pub extern "C" fn sss_start_recording() -> u64 {
     .unwrap_or(0)
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn sss_start_video_recording(video_path: *const c_char) -> u64 {
+    std::panic::catch_unwind(|| {
+        let Some(video_path) = path_from_c(video_path) else {
+            return 0;
+        };
+        let Ok(recording) = start_video_recording(video_path) else {
+            return 0;
+        };
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        VIDEO_RECORDINGS.lock().unwrap().insert(id, recording);
+        id
+    })
+    .unwrap_or(0)
+}
+
 // IDの録音を止め、formatの形式でpathに保存する。
 #[unsafe(no_mangle)]
 pub extern "C" fn sss_stop_recording(id: u64, format: i32, path: *const c_char) -> i32 {
     std::panic::catch_unwind(|| {
         // 引数の検査は録音を取り出す前に行う。不正な引数では録音を止めない。
-        let save: SaveFn = match format {
-            SSS_FORMAT_WAV => save_wav,
-            SSS_FORMAT_MP3 => save_mp3,
-            _ => return SSS_ERR_INVALID_FORMAT,
+        let Some(save) = save_fn(format) else {
+            return SSS_ERR_INVALID_FORMAT;
         };
         let Some(path) = path_from_c(path) else {
             return SSS_ERR_INVALID_PATH;
@@ -71,6 +91,31 @@ pub extern "C" fn sss_stop_recording(id: u64, format: i32, path: *const c_char) 
         let channels = recording.channels;
         let samples = stop_recording(recording);
         match save(&samples, sample_rate, channels, path) {
+            Ok(()) => SSS_OK,
+            Err(_) => SSS_ERR_SAVE_FAILED,
+        }
+    })
+    .unwrap_or(SSS_ERR_PANIC)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sss_stop_video_recording(id: u64, format: i32, sound_path: *const c_char) -> i32 {
+    std::panic::catch_unwind(|| {
+        let Some(save) = save_fn(format) else {
+            return SSS_ERR_INVALID_FORMAT;
+        };
+        let Some(sound_path) = path_from_c(sound_path) else {
+            return SSS_ERR_INVALID_PATH;
+        };
+        let Some(recording) = VIDEO_RECORDINGS.lock().unwrap().remove(&id) else {
+            return SSS_ERR_INVALID_ID;
+        };
+        let sample_rate = recording.sample_rate;
+        let channels = recording.channels;
+        let Ok(samples) = stop_video_recording(recording) else {
+            return SSS_ERR_CAPTURE_FAILED;
+        };
+        match save(&samples, sample_rate, channels, sound_path) {
             Ok(()) => SSS_OK,
             Err(_) => SSS_ERR_SAVE_FAILED,
         }
@@ -97,6 +142,14 @@ pub extern "C" fn sss_capture_primary_monitor(path: *const c_char) -> i32 {
 }
 
 type SaveFn = fn(&[f32], u32, u16, &Path) -> Result<(), Box<dyn std::error::Error>>;
+
+fn save_fn(format: i32) -> Option<SaveFn> {
+    match format {
+        SSS_FORMAT_WAV => Some(save_wav),
+        SSS_FORMAT_MP3 => Some(save_mp3),
+        _ => None,
+    }
+}
 
 // C文字列をパスにする。NULLかUTF-8でなければNoneを返す。
 // NULLでないポインタは、呼び出し側がNUL終端の文字列を渡している契約で読む。
@@ -168,7 +221,12 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         // MP3フレームはFF Fx（同期ワード）で始まる。WAVならRIFFで始まる。
-        assert_eq!(bytes[0], 0xFF, "not an MP3 frame: {:02X?}", &bytes[..4.min(bytes.len())]);
+        assert_eq!(
+            bytes[0],
+            0xFF,
+            "not an MP3 frame: {:02X?}",
+            &bytes[..4.min(bytes.len())]
+        );
     }
 
     // 同じIDで2回目のsss_stop_recordingを呼ぶと、SSS_ERR_INVALID_IDを返す。
@@ -178,7 +236,10 @@ mod tests {
         let c_path = CString::new(path.to_str().unwrap()).unwrap();
         let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
         let id = sss_start_recording();
-        assert_eq!(sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()), SSS_OK);
+        assert_eq!(
+            sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()),
+            SSS_OK
+        );
         std::fs::remove_file(&path).unwrap();
 
         let code = sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr());
@@ -200,7 +261,10 @@ mod tests {
         assert_eq!(code, SSS_ERR_INVALID_FORMAT);
         assert!(!path.exists(), "invalid format must not write a file");
         // 録音は生きているので、正しい形式で止められる。
-        assert_eq!(sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()), SSS_OK);
+        assert_eq!(
+            sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()),
+            SSS_OK
+        );
         std::fs::remove_file(&path).unwrap();
     }
 
@@ -215,7 +279,10 @@ mod tests {
         assert_eq!(code, SSS_ERR_INVALID_PATH);
         let path = std::env::temp_dir().join("sss_ffi_test_null_path.wav");
         let c_path = CString::new(path.to_str().unwrap()).unwrap();
-        assert_eq!(sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()), SSS_OK);
+        assert_eq!(
+            sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()),
+            SSS_OK
+        );
         std::fs::remove_file(&path).unwrap();
     }
 
@@ -236,6 +303,87 @@ mod tests {
     // sss_capture_primary_monitorは、パスがNULLのときSSS_ERR_INVALID_PATHを返す。
     #[test]
     fn sss_capture_primary_monitor_returns_invalid_path_error_for_null_path() {
-        assert_eq!(sss_capture_primary_monitor(std::ptr::null()), SSS_ERR_INVALID_PATH);
+        assert_eq!(
+            sss_capture_primary_monitor(std::ptr::null()),
+            SSS_ERR_INVALID_PATH
+        );
+    }
+
+    // sss_start_video_recordingは、0以外のIDを返す。
+    #[test]
+    fn sss_start_video_recording_returns_non_zero_id() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = std::env::temp_dir().join("sss_ffi_test_start_video.mp4");
+        let c_video = CString::new(video.to_str().unwrap()).unwrap();
+
+        let id = sss_start_video_recording(c_video.as_ptr());
+
+        assert_ne!(id, 0);
+        let recording = VIDEO_RECORDINGS.lock().unwrap().remove(&id).unwrap();
+        stop_video_recording(recording).unwrap();
+        std::fs::remove_file(&video).unwrap();
+    }
+
+    // sss_stop_video_recordingは、動画を閉じ、サウンドを指定パスに書き、SSS_OKを返す。
+    #[test]
+    fn sss_stop_video_recording_closes_the_video_and_writes_the_sound() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = std::env::temp_dir().join("sss_ffi_test_stop_video.mp4");
+        let sound = std::env::temp_dir().join("sss_ffi_test_stop_video.mp3");
+        let c_video = CString::new(video.to_str().unwrap()).unwrap();
+        let c_sound = CString::new(sound.to_str().unwrap()).unwrap();
+        let _tone = play_test_tone().unwrap();
+        let id = sss_start_video_recording(c_video.as_ptr());
+        std::thread::sleep(Duration::from_millis(500));
+
+        let code = sss_stop_video_recording(id, SSS_FORMAT_MP3, c_sound.as_ptr());
+
+        assert_eq!(code, SSS_OK);
+        let video_bytes = std::fs::read(&video).unwrap();
+        let sound_bytes = std::fs::read(&sound).unwrap();
+        std::fs::remove_file(&video).unwrap();
+        std::fs::remove_file(&sound).unwrap();
+        assert_eq!(&video_bytes[4..8], b"ftyp", "not an MP4 file");
+        assert_eq!(sound_bytes[0], 0xFF, "not an MP3 frame");
+    }
+
+    // sss_start_video_recordingは、パスがNULLのとき0を返す。
+    #[test]
+    fn sss_start_video_recording_returns_zero_for_null_path() {
+        assert_eq!(sss_start_video_recording(std::ptr::null()), 0);
+    }
+
+    // 無効なIDでsss_stop_video_recordingを呼ぶと、SSS_ERR_INVALID_IDを返す。
+    #[test]
+    fn sss_stop_video_recording_returns_invalid_id_error_for_unknown_id() {
+        let sound = CString::new("unused.mp3").unwrap();
+
+        let code = sss_stop_video_recording(u64::MAX, SSS_FORMAT_MP3, sound.as_ptr());
+
+        assert_eq!(code, SSS_ERR_INVALID_ID);
+    }
+
+    // 不正な形式コードやNULLのパスを渡すと、エラーコードを返す。録画は止めない。
+    #[test]
+    fn sss_stop_video_recording_returns_an_error_for_bad_arguments_and_keeps_recording() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = std::env::temp_dir().join("sss_ffi_test_bad_arguments.mp4");
+        let sound = std::env::temp_dir().join("sss_ffi_test_bad_arguments.wav");
+        let c_video = CString::new(video.to_str().unwrap()).unwrap();
+        let c_sound = CString::new(sound.to_str().unwrap()).unwrap();
+        let id = sss_start_video_recording(c_video.as_ptr());
+
+        let bad_format = sss_stop_video_recording(id, 99, c_sound.as_ptr());
+        let null_path = sss_stop_video_recording(id, SSS_FORMAT_WAV, std::ptr::null());
+
+        assert_eq!(bad_format, SSS_ERR_INVALID_FORMAT);
+        assert_eq!(null_path, SSS_ERR_INVALID_PATH);
+        assert!(!sound.exists(), "bad arguments must not write a file");
+        assert_eq!(
+            sss_stop_video_recording(id, SSS_FORMAT_WAV, c_sound.as_ptr()),
+            SSS_OK
+        );
+        std::fs::remove_file(&video).unwrap();
+        std::fs::remove_file(&sound).unwrap();
     }
 }

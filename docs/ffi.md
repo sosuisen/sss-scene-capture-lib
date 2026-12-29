@@ -8,6 +8,8 @@
 | `u64 sss_start_recording()` | 録音を始め、IDを返す。0は失敗 |
 | `i32 sss_stop_recording(u64 id, i32 format, const char* path)` | IDの録音を止め、`path`に保存する。0は成功 |
 | `i32 sss_capture_primary_monitor(const char* path)` | プライマリーモニターをPNGとして`path`に保存する。0は成功 |
+| `u64 sss_start_video_recording(const char* video_path)` | プライマリーモニターの映像とシステムサウンドを、`video_path`のMP4に録り始め、IDを返す。0は失敗 |
+| `i32 sss_stop_video_recording(u64 id, i32 format, const char* sound_path)` | IDの録画を止めてMP4を閉じ、サウンドを`sound_path`に保存する。0は成功 |
 
 `format`は`0`がWAV、`1`がMP3である。`path`はUTF-8のNUL終端文字列である。
 
@@ -20,10 +22,13 @@
 | 2 | パスがNULL、またはUTF-8でない |
 | 3 | 形式コードが不正 |
 | 4 | ファイルの保存に失敗 |
-| 5 | スクリーンショットの取得に失敗 |
+| 5 | スクリーンショットの取得、または録画の終了に失敗 |
 | 99 | Rust側で内部エラー（panic） |
 
-不正な引数を渡したとき、録音は止まらない。引数を直して再度停止できる。
+不正な引数を渡したとき、録音も録画も止まらない。引数を直して再度停止できる。
+
+録音のIDと録画のIDは別のものである。`sss_start_video_recording`のIDは、`sss_stop_video_recording`にだけ渡せる。
+MP4は、H.264（30fps、モニターの解像度のまま）とAACである。
 
 Java 22以降のFFM APIから呼ぶ例。JNIやJNAは不要である。
 

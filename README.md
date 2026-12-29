@@ -6,6 +6,8 @@
 静止画は開始時に撮る。録音を止めたあとに撮り直すこともできる。
 録音の開始から停止までのPCのシステムサウンドをWAVまたはMP3として保存する。
 
+ライブラリとDLLは、プライマリーモニターの映像とシステムサウンドをMP4に録ることもできる。CLIツールは録画しない。
+
 ## 動作環境
 
 - Windows 10以降
@@ -64,6 +66,33 @@ let channels = recording.channels;
 let samples = stop_recording(recording);
 save_mp3(&samples, sample_rate, channels, Path::new("sound.mp3"))?;
 ```
+
+### 映像を録る
+
+`src/video.rs`は次の関数を公開している。
+
+| 関数 | 役割 |
+| --- | --- |
+| `start_video_recording(path)` | プライマリーモニターの映像とシステムサウンドを、`path`のMP4に録り始める |
+| `stop_video_recording(recording)` | 録画を止めてMP4を閉じ、f32のサンプル列を返す |
+
+```rust
+use sss_scene_capture_lib::save_mp3;
+use sss_scene_capture_lib::video::*;
+use std::path::Path;
+
+let recording = start_video_recording(Path::new("video.mp4"))?;
+let sample_rate = recording.sample_rate;
+let channels = recording.channels;
+// ...記録中...
+let samples = stop_video_recording(recording)?;
+save_mp3(&samples, sample_rate, channels, Path::new("sound.mp3"))?;
+```
+
+- 映像はH.264、30fpsで、解像度はモニターのままである。幅と高さが奇数のときは、1px切り捨てる。
+- 音声はAACのステレオである。再生デバイスが3チャンネル以上のときは、先頭の2チャンネルだけを入れる。
+- 再生デバイスのサンプルレートが44100Hzでも48000Hzでもないときは、録画を始められない。
+- 返るサンプル列は、録音だけのときと同じく、最初の無音を含まない。MP4の音声は、映像に合わせて無音も含む。
 
 録音中は`cpal`のストリームを録音専用スレッドだけが所有する。
 そのため`Recording`は`Send`であり、開始と停止を別のスレッドから呼べる。
