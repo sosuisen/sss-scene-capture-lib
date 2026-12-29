@@ -216,6 +216,27 @@ mod tests {
         assert!(contains(&bytes, b"mp4a"), "no AAC track");
     }
 
+    // 録画を止めると、録音したサンプル列が返る。
+    #[test]
+    fn stopping_the_video_recording_returns_the_recorded_samples() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join("sss_video_returns_samples");
+        std::fs::create_dir_all(&dir).unwrap();
+        let _tone = play_test_tone().unwrap();
+
+        let recording = start_video_recording(&dir.join("video.mp4")).unwrap();
+        let expected = recording.sample_rate as usize * usize::from(recording.channels);
+        std::thread::sleep(Duration::from_secs(1));
+        let samples = stop_video_recording(recording).unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            samples.len().abs_diff(expected) <= expected / 5,
+            "Expected about {expected} samples, but got {}",
+            samples.len()
+        );
+    }
+
     // ステレオのf32サンプルは、16ビットPCMのリトルエンディアンのバイト列になる。
     #[test]
     fn stereo_f32_samples_become_16_bit_little_endian_pcm_bytes() {
