@@ -386,4 +386,103 @@ mod tests {
         std::fs::remove_file(&video).unwrap();
         std::fs::remove_file(&sound).unwrap();
     }
+
+    fn foreground_window() -> i64 {
+        windows_capture::window::Window::foreground()
+            .unwrap()
+            .as_raw_hwnd() as i64
+    }
+
+    const NO_SUCH_WINDOW: i64 = 1;
+
+    // sss_list_windowsは、必要なバイト数を返し、足りるバッファには「ハンドル、タブ、タイトル、改行」の行を書く。
+    #[test]
+    fn sss_list_windows_returns_the_needed_size_and_writes_one_line_per_window() {
+        let needed = sss_list_windows(std::ptr::null_mut(), 0);
+        let mut buffer = vec![0u8; needed + 4096];
+
+        let written = sss_list_windows(buffer.as_mut_ptr().cast(), buffer.len());
+
+        assert!(needed > 1);
+        let text = CStr::from_bytes_until_nul(&buffer[..written])
+            .unwrap()
+            .to_str()
+            .unwrap();
+        let foreground = foreground_window().to_string();
+        let line = text
+            .lines()
+            .find(|line| line.split('\t').next() == Some(foreground.as_str()))
+            .unwrap();
+        assert!(line.split_once('\t').unwrap().1.len() > 0);
+    }
+
+    // sss_list_windowsは、バッファが足りないとき、何も書かずに必要なバイト数を返す。
+    #[test]
+    fn sss_list_windows_writes_nothing_into_a_buffer_that_is_too_small() {
+        let mut buffer = [0x55u8; 2];
+
+        let needed = sss_list_windows(buffer.as_mut_ptr().cast(), buffer.len());
+
+        assert!(needed > buffer.len());
+        assert_eq!(buffer, [0x55, 0x55]);
+    }
+
+    // sss_capture_windowは、指定パスにPNGを書き、SSS_OKを返す。
+    #[test]
+    fn sss_capture_window_writes_png_to_the_given_path() {
+        let path = std::env::temp_dir().join("sss_ffi_test_window.png");
+        let c_path = CString::new(path.to_str().unwrap()).unwrap();
+
+        let code = sss_capture_window(foreground_window(), c_path.as_ptr());
+
+        assert_eq!(code, SSS_OK);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(&bytes[..4], [0x89, b'P', b'N', b'G'], "not a PNG file");
+    }
+
+    // sss_capture_windowは、存在しないウィンドウではSSS_ERR_CAPTURE_FAILEDを、NULLのパスではSSS_ERR_INVALID_PATHを返す。
+    #[test]
+    fn sss_capture_window_returns_an_error_for_a_missing_window_or_a_null_path() {
+        let path = CString::new("unused.png").unwrap();
+
+        let missing = sss_capture_window(NO_SUCH_WINDOW, path.as_ptr());
+        let null_path = sss_capture_window(foreground_window(), std::ptr::null());
+
+        assert_eq!(missing, SSS_ERR_CAPTURE_FAILED);
+        assert_eq!(null_path, SSS_ERR_INVALID_PATH);
+    }
+
+    // sss_start_window_video_recordingは、0以外のIDを返し、sss_stop_video_recordingで止められる。
+    #[test]
+    fn sss_start_window_video_recording_returns_an_id_that_can_be_stopped() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = std::env::temp_dir().join("sss_ffi_test_window_video.mp4");
+        let sound = std::env::temp_dir().join("sss_ffi_test_window_video.wav");
+        let c_video = CString::new(video.to_str().unwrap()).unwrap();
+        let c_sound = CString::new(sound.to_str().unwrap()).unwrap();
+
+        let id = sss_start_window_video_recording(foreground_window(), c_video.as_ptr());
+
+        assert_ne!(id, 0);
+        assert_eq!(
+            sss_stop_video_recording(id, SSS_FORMAT_WAV, c_sound.as_ptr()),
+            SSS_OK
+        );
+        std::fs::remove_file(&video).unwrap();
+        std::fs::remove_file(&sound).unwrap();
+    }
+
+    // sss_start_window_video_recordingは、存在しないウィンドウやNULLのパスでは0を返す。
+    #[test]
+    fn sss_start_window_video_recording_returns_zero_for_a_missing_window_or_a_null_path() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = CString::new("unused.mp4").unwrap();
+
+        let missing = sss_start_window_video_recording(NO_SUCH_WINDOW, video.as_ptr());
+        let null_path = sss_start_window_video_recording(foreground_window(), std::ptr::null());
+
+        assert_eq!(missing, 0);
+        assert_eq!(null_path, 0);
+    }
 }
