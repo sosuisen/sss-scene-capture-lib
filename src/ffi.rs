@@ -8,7 +8,10 @@ use crate::save_wav;
 use crate::start_recording;
 use crate::stop_recording;
 use crate::video::VideoRecording;
+use crate::video::capture_window;
+use crate::video::list_windows;
 use crate::video::start_video_recording;
+use crate::video::start_window_video_recording;
 use crate::video::stop_video_recording;
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -96,6 +99,72 @@ pub extern "C" fn sss_stop_recording(id: u64, format: i32, path: *const c_char) 
         }
     })
     .unwrap_or(SSS_ERR_PANIC)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sss_start_window_video_recording(window: i64, video_path: *const c_char) -> u64 {
+    std::panic::catch_unwind(|| {
+        let Some(video_path) = path_from_c(video_path) else {
+            return 0;
+        };
+        let Ok(recording) = start_window_video_recording(window as isize, video_path) else {
+            return 0;
+        };
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        VIDEO_RECORDINGS.lock().unwrap().insert(id, recording);
+        id
+    })
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sss_capture_window(window: i64, path: *const c_char) -> i32 {
+    std::panic::catch_unwind(|| {
+        let Some(path) = path_from_c(path) else {
+            return SSS_ERR_INVALID_PATH;
+        };
+        let Ok(image) = capture_window(window as isize) else {
+            return SSS_ERR_CAPTURE_FAILED;
+        };
+        match save_image(&image, path) {
+            Ok(()) => SSS_OK,
+            Err(_) => SSS_ERR_SAVE_FAILED,
+        }
+    })
+    .unwrap_or(SSS_ERR_PANIC)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sss_list_windows(buffer: *mut c_char, capacity: usize) -> usize {
+    std::panic::catch_unwind(|| {
+        let text = window_lines();
+        let needed = text.len() + 1;
+        if buffer.is_null() || capacity < needed {
+            return needed;
+        }
+        write_c_string(&text, buffer);
+        needed
+    })
+    .unwrap_or(0)
+}
+
+// 呼び出し側が、textの長さ＋1バイト以上のバッファを渡している契約で書く。
+fn write_c_string(text: &str, buffer: *mut c_char) {
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr(), buffer.cast::<u8>(), text.len());
+        *buffer.add(text.len()) = 0;
+    }
+}
+
+fn window_lines() -> String {
+    list_windows()
+        .unwrap_or_default()
+        .iter()
+        .map(|window| {
+            let title = window.title.replace(['\t', '\n', '\r', '\0'], " ");
+            format!("{}\t{}\n", window.handle, title)
+        })
+        .collect()
 }
 
 #[unsafe(no_mangle)]
@@ -413,7 +482,7 @@ mod tests {
             .lines()
             .find(|line| line.split('\t').next() == Some(foreground.as_str()))
             .unwrap();
-        assert!(line.split_once('\t').unwrap().1.len() > 0);
+        assert!(!line.split_once('\t').unwrap().1.is_empty());
     }
 
     // sss_list_windowsは、バッファが足りないとき、何も書かずに必要なバイト数を返す。
