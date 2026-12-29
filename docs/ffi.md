@@ -9,6 +9,9 @@
 | `i32 sss_stop_recording(u64 id, i32 format, const char* path)` | IDの録音を止め、`path`に保存する。0は成功 |
 | `i32 sss_capture_primary_monitor(const char* path)` | プライマリーモニターをPNGとして`path`に保存する。0は成功 |
 | `u64 sss_start_video_recording(const char* video_path)` | プライマリーモニターの映像とシステムサウンドを、`video_path`のMP4に録り始め、IDを返す。0は失敗 |
+| `u64 sss_start_window_video_recording(i64 window, const char* video_path)` | `window`のウィンドウの映像とシステムサウンドを、`video_path`のMP4に録り始め、IDを返す。0は失敗 |
+| `i32 sss_capture_window(i64 window, const char* path)` | `window`のウィンドウをPNGとして`path`に保存する。0は成功 |
+| `usize sss_list_windows(char* buffer, usize capacity)` | 録れるウィンドウの一覧を`buffer`に書き、必要なバイト数を返す |
 | `i32 sss_stop_video_recording(u64 id, i32 format, const char* sound_path)` | IDの録画を止めてMP4を閉じ、サウンドを`sound_path`に保存する。0は成功 |
 
 `format`は`0`がWAV、`1`がMP3である。`path`はUTF-8のNUL終端文字列である。
@@ -26,6 +29,12 @@
 | 99 | Rust側で内部エラー（panic） |
 
 不正な引数を渡したとき、録音も録画も止まらない。引数を直して再度停止できる。
+
+`window`は、WindowsのHWNDの値である。`sss_list_windows`で得る。
+`sss_list_windows`は、1つのウィンドウを`ハンドル（10進数）＋タブ＋タイトル＋改行`の1行として、UTF-8のNUL終端文字列で書く。
+戻り値は、NULを含む必要なバイト数である。`buffer`がNULLか、`capacity`が足りないときは、何も書かない。
+先に`sss_list_windows(NULL, 0)`で大きさを調べ、それより大きいバッファで呼び直す。ウィンドウは2回の呼び出しの間に増えることがあるので、戻り値が`capacity`を超えたら、もう一度呼ぶ。
+`sss_start_window_video_recording`のIDも、`sss_stop_video_recording`で止める。
 
 録音のIDと録画のIDは別のものである。`sss_start_video_recording`のIDは、`sss_stop_video_recording`にだけ渡せる。
 MP4は、H.264（30fps、モニターの解像度のまま）とAACである。
