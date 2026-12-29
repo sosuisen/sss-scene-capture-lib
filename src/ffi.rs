@@ -292,4 +292,27 @@ mod tests {
         stop_video_recording(recording).unwrap();
         std::fs::remove_file(&video).unwrap();
     }
+
+    // sss_stop_video_recordingは、動画を閉じ、サウンドを指定パスに書き、SSS_OKを返す。
+    #[test]
+    fn sss_stop_video_recording_closes_the_video_and_writes_the_sound() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = std::env::temp_dir().join("sss_ffi_test_stop_video.mp4");
+        let sound = std::env::temp_dir().join("sss_ffi_test_stop_video.mp3");
+        let c_video = CString::new(video.to_str().unwrap()).unwrap();
+        let c_sound = CString::new(sound.to_str().unwrap()).unwrap();
+        let _tone = play_test_tone().unwrap();
+        let id = sss_start_video_recording(c_video.as_ptr());
+        std::thread::sleep(Duration::from_millis(500));
+
+        let code = sss_stop_video_recording(id, SSS_FORMAT_MP3, c_sound.as_ptr());
+
+        assert_eq!(code, SSS_OK);
+        let video_bytes = std::fs::read(&video).unwrap();
+        let sound_bytes = std::fs::read(&sound).unwrap();
+        std::fs::remove_file(&video).unwrap();
+        std::fs::remove_file(&sound).unwrap();
+        assert_eq!(&video_bytes[4..8], b"ftyp", "not an MP4 file");
+        assert_eq!(sound_bytes[0], 0xFF, "not an MP3 frame");
+    }
 }
