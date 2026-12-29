@@ -385,4 +385,5 @@ pub(crate) mod tests {
 
 pub mod crop;
 pub mod ffi;
+mod remux;
 pub mod video;

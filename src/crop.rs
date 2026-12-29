@@ -1,3 +1,4 @@
+use crate::remux::copy_range;
 use std::path::Path;
 use std::time::Duration;
 use windows::Foundation::TimeSpan;
@@ -29,16 +30,11 @@ pub fn crop_video(
     if end <= start {
         return Err("the end of the range must be after its start".into());
     }
-    clip.SetTrimTimeFromStart(to_time_span(start))?;
-    clip.SetTrimTimeFromEnd(to_time_span(total - end))?;
+    let copied = copy_range(source, start, end, video_out)?;
+    clip.SetTrimTimeFromStart(to_time_span(copied.start))?;
+    clip.SetTrimTimeFromEnd(to_time_span(total.saturating_sub(copied.end)))?;
     let composition = MediaComposition::new()?;
     composition.Clips()?.Append(&clip)?;
-
-    let video = create_file(video_out)?;
-    let rendered = composition
-        .RenderToFileWithTrimmingPreferenceAsync(&video, MediaTrimmingPreference::Precise)?
-        .join()?;
-    require_rendered(rendered, "video")?;
 
     let sound = create_file(sound_out)?;
     let profile = MediaEncodingProfile::CreateMp3(AudioEncodingQuality::High)?;
@@ -145,6 +141,57 @@ mod tests {
             "the cropped video is {length:?} long"
         );
         assert!(sound_size > 0, "the MP3 is empty");
+    }
+
+    // 開始位置は手前のキーフレームで、終了位置は後ろのキーフレームで切られる。録画のキーフレームは約0.5秒ごとにあるので、1.3秒の範囲は、2秒前後になる。
+    #[test]
+    fn the_range_grows_to_the_key_frame_before_the_start_and_after_the_end() {
+        let dir = std::env::temp_dir().join("sss_crop_grows_to_key_frames");
+        let source = record(&dir, 6);
+        let video = dir.join("cropped.mp4");
+        let sound = dir.join("cropped.mp3");
+
+        crop_video(
+            &source,
+            Duration::from_millis(1300),
+            Duration::from_millis(2600),
+            &video,
+            &sound,
+        )
+        .unwrap();
+
+        let length = video_duration(&video).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            (1700..=2600).contains(&length.as_millis()),
+            "the cropped video is {length:?} long"
+        );
+    }
+
+    // MP3の長さは、切り出した動画の長さと同じである。
+    #[test]
+    fn the_mp3_is_as_long_as_the_cropped_video() {
+        let dir = std::env::temp_dir().join("sss_crop_mp3_matches_the_video");
+        let source = record(&dir, 6);
+        let video = dir.join("cropped.mp4");
+        let sound = dir.join("cropped.mp3");
+
+        crop_video(
+            &source,
+            Duration::from_millis(1300),
+            Duration::from_millis(2600),
+            &video,
+            &sound,
+        )
+        .unwrap();
+
+        let video_length = video_duration(&video).unwrap();
+        let sound_length = video_duration(&sound).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            sound_length.abs_diff(video_length) < Duration::from_millis(150),
+            "the MP3 is {sound_length:?} long, the video is {video_length:?} long"
+        );
     }
 
     // 終了位置が開始位置以下のとき、エラーになり、何も書かれない。

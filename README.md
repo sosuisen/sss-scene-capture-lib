@@ -77,7 +77,7 @@ save_mp3(&samples, sample_rate, channels, Path::new("sound.mp3"))?;
 | `start_window_video_recording(handle, path)` | 指定したウィンドウの映像とシステムサウンドを、`path`のMP4に録り始める |
 | `stop_video_recording(recording)` | 録画を止めてMP4を閉じ、f32のサンプル列を返す |
 | `list_windows()` | 録れるウィンドウのハンドルとタイトルの一覧を返す |
-| `crop::crop_video(source, start, end, video_out, sound_out)` | 動画の`start`から`end`までを、`video_out`のMP4と`sound_out`のMP3に切り出す |
+| `crop::crop_video(source, start, end, video_out, sound_out)` | 動画の`start`から`end`までを、`video_out`のMP4と`sound_out`のMP3に切り出す。エンコードし直さないので、切る位置は外側のキーフレームに合わせる |
 | `crop::video_duration(path)` | 動画の長さを返す |
 | `capture_window(handle)` | 指定したウィンドウのスクリーンショットを撮る |
 
