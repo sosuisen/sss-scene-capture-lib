@@ -17,6 +17,33 @@ fn to_stereo_pcm16(samples: &[f32], channels: u16) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::AUDIO_DEVICE;
+    use crate::tests::play_test_tone;
+    use std::time::Duration;
+
+    fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+        bytes.windows(needle.len()).any(|window| window == needle)
+    }
+
+    // 録画を1秒間実行して止めると、指定パスにH.264とAACのMP4が書かれる。
+    #[test]
+    fn recording_for_one_second_writes_an_mp4_with_h264_and_aac_to_the_given_path() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join("sss_video_writes_an_mp4");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("video.mp4");
+        let _tone = play_test_tone().unwrap();
+
+        let recording = start_video_recording(&path).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        stop_video_recording(recording).unwrap();
+
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(&bytes[4..8], b"ftyp", "not an MP4 file");
+        assert!(contains(&bytes, b"avc1"), "no H.264 track");
+        assert!(contains(&bytes, b"mp4a"), "no AAC track");
+    }
 
     // ステレオのf32サンプルは、16ビットPCMのリトルエンディアンのバイト列になる。
     #[test]
