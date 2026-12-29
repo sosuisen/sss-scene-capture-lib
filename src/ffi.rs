@@ -554,4 +554,63 @@ mod tests {
         assert_eq!(missing, 0);
         assert_eq!(null_path, 0);
     }
+
+    // sss_crop_videoは、動画とMP3を指定パスに書き、SSS_OKを返す。
+    #[test]
+    fn sss_crop_video_writes_the_video_and_the_sound() {
+        let dir = std::env::temp_dir().join("sss_ffi_test_crop");
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = CString::new(dir.join("source.mp4").to_str().unwrap()).unwrap();
+        let sound = CString::new(dir.join("source.wav").to_str().unwrap()).unwrap();
+        let video_out = CString::new(dir.join("cropped.mp4").to_str().unwrap()).unwrap();
+        let sound_out = CString::new(dir.join("cropped.mp3").to_str().unwrap()).unwrap();
+        {
+            let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+            let id = sss_start_video_recording(source.as_ptr());
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            sss_stop_video_recording(id, SSS_FORMAT_WAV, sound.as_ptr());
+        }
+
+        let code = sss_crop_video(
+            source.as_ptr(),
+            500,
+            1500,
+            video_out.as_ptr(),
+            sound_out.as_ptr(),
+        );
+
+        let video_size = std::fs::metadata(dir.join("cropped.mp4")).map(|m| m.len());
+        let sound_size = std::fs::metadata(dir.join("cropped.mp3")).map(|m| m.len());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(code, SSS_OK);
+        assert!(video_size.unwrap() > 0);
+        assert!(sound_size.unwrap() > 0);
+    }
+
+    // sss_crop_videoは、NULLのパスではSSS_ERR_INVALID_PATHを、切り出せないときはSSS_ERR_SAVE_FAILEDを返す。
+    #[test]
+    fn sss_crop_video_returns_an_error_for_a_null_path_or_a_missing_video() {
+        let dir = std::env::temp_dir();
+        let missing = CString::new(dir.join("sss_ffi_no_such.mp4").to_str().unwrap()).unwrap();
+        let video_out = CString::new(dir.join("sss_ffi_unused.mp4").to_str().unwrap()).unwrap();
+        let sound_out = CString::new(dir.join("sss_ffi_unused.mp3").to_str().unwrap()).unwrap();
+
+        let null_path = sss_crop_video(
+            std::ptr::null(),
+            0,
+            1000,
+            video_out.as_ptr(),
+            sound_out.as_ptr(),
+        );
+        let no_video = sss_crop_video(
+            missing.as_ptr(),
+            0,
+            1000,
+            video_out.as_ptr(),
+            sound_out.as_ptr(),
+        );
+
+        assert_eq!(null_path, SSS_ERR_INVALID_PATH);
+        assert_eq!(no_video, SSS_ERR_SAVE_FAILED);
+    }
 }
