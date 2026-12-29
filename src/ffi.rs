@@ -168,7 +168,12 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         // MP3フレームはFF Fx（同期ワード）で始まる。WAVならRIFFで始まる。
-        assert_eq!(bytes[0], 0xFF, "not an MP3 frame: {:02X?}", &bytes[..4.min(bytes.len())]);
+        assert_eq!(
+            bytes[0],
+            0xFF,
+            "not an MP3 frame: {:02X?}",
+            &bytes[..4.min(bytes.len())]
+        );
     }
 
     // 同じIDで2回目のsss_stop_recordingを呼ぶと、SSS_ERR_INVALID_IDを返す。
@@ -178,7 +183,10 @@ mod tests {
         let c_path = CString::new(path.to_str().unwrap()).unwrap();
         let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
         let id = sss_start_recording();
-        assert_eq!(sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()), SSS_OK);
+        assert_eq!(
+            sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()),
+            SSS_OK
+        );
         std::fs::remove_file(&path).unwrap();
 
         let code = sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr());
@@ -200,7 +208,10 @@ mod tests {
         assert_eq!(code, SSS_ERR_INVALID_FORMAT);
         assert!(!path.exists(), "invalid format must not write a file");
         // 録音は生きているので、正しい形式で止められる。
-        assert_eq!(sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()), SSS_OK);
+        assert_eq!(
+            sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()),
+            SSS_OK
+        );
         std::fs::remove_file(&path).unwrap();
     }
 
@@ -215,7 +226,10 @@ mod tests {
         assert_eq!(code, SSS_ERR_INVALID_PATH);
         let path = std::env::temp_dir().join("sss_ffi_test_null_path.wav");
         let c_path = CString::new(path.to_str().unwrap()).unwrap();
-        assert_eq!(sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()), SSS_OK);
+        assert_eq!(
+            sss_stop_recording(id, SSS_FORMAT_WAV, c_path.as_ptr()),
+            SSS_OK
+        );
         std::fs::remove_file(&path).unwrap();
     }
 
@@ -236,6 +250,9 @@ mod tests {
     // sss_capture_primary_monitorは、パスがNULLのときSSS_ERR_INVALID_PATHを返す。
     #[test]
     fn sss_capture_primary_monitor_returns_invalid_path_error_for_null_path() {
-        assert_eq!(sss_capture_primary_monitor(std::ptr::null()), SSS_ERR_INVALID_PATH);
+        assert_eq!(
+            sss_capture_primary_monitor(std::ptr::null()),
+            SSS_ERR_INVALID_PATH
+        );
     }
 }
