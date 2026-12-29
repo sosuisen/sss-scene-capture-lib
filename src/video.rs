@@ -1,4 +1,175 @@
+use crate::Recording;
+use crate::start_recording_with_tap;
+use crate::stop_recording;
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+use std::sync::mpsc::channel;
+use std::time::Duration;
+use windows_capture::capture::CaptureControl;
+use windows_capture::capture::Context;
+use windows_capture::capture::GraphicsCaptureApiHandler;
+use windows_capture::encoder::AudioSettingsBuilder;
+use windows_capture::encoder::ContainerSettingsBuilder;
+use windows_capture::encoder::VideoEncoder;
+use windows_capture::encoder::VideoSettingsBuilder;
+use windows_capture::encoder::VideoSettingsSubType;
+use windows_capture::frame::Frame;
+use windows_capture::graphics_capture_api::InternalCaptureControl;
+use windows_capture::monitor::Monitor;
+use windows_capture::settings::ColorFormat;
+use windows_capture::settings::CursorCaptureSettings;
+use windows_capture::settings::DirtyRegionSettings;
+use windows_capture::settings::DrawBorderSettings;
+use windows_capture::settings::MinimumUpdateIntervalSettings;
+use windows_capture::settings::SecondaryWindowSettings;
+use windows_capture::settings::Settings;
+
+const FRAME_RATE: u32 = 30;
+const VIDEO_BITRATE: u32 = 15_000_000;
 const PCM_CHANNELS: usize = 2;
+const PCM_BITS: u32 = 16;
+const AAC_SAMPLE_RATES: [u32; 2] = [44_100, 48_000];
+
+type HandlerError = Box<dyn std::error::Error + Send + Sync>;
+
+pub struct VideoRecording {
+    pub sample_rate: u32,
+    pub channels: u16,
+    recording: Recording,
+    control: CaptureControl<VideoHandler, HandlerError>,
+}
+
+struct VideoFlags {
+    path: PathBuf,
+    width: u32,
+    height: u32,
+    sample_rate: u32,
+    channels: u16,
+    audio: Receiver<Vec<f32>>,
+}
+
+struct VideoHandler {
+    encoder: Option<VideoEncoder>,
+    audio: Receiver<Vec<f32>>,
+    channels: u16,
+    started: bool,
+}
+
+impl VideoHandler {
+    fn send_queued_audio(&mut self) -> Result<(), HandlerError> {
+        let Some(encoder) = self.encoder.as_mut() else {
+            return Ok(());
+        };
+        for samples in self.audio.try_iter() {
+            encoder.send_audio_buffer(&to_stereo_pcm16(&samples, self.channels), 0)?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), HandlerError> {
+        self.send_queued_audio()?;
+        if let Some(encoder) = self.encoder.take() {
+            encoder.finish()?;
+        }
+        Ok(())
+    }
+}
+
+impl GraphicsCaptureApiHandler for VideoHandler {
+    type Flags = VideoFlags;
+    type Error = HandlerError;
+
+    fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
+        let flags = ctx.flags;
+        let encoder = VideoEncoder::new(
+            VideoSettingsBuilder::new(flags.width, flags.height)
+                .sub_type(VideoSettingsSubType::H264)
+                .frame_rate(FRAME_RATE)
+                .bitrate(VIDEO_BITRATE),
+            AudioSettingsBuilder::new()
+                .sample_rate(flags.sample_rate)
+                .channel_count(PCM_CHANNELS as u32)
+                .bit_per_sample(PCM_BITS),
+            ContainerSettingsBuilder::new(),
+            &flags.path,
+        )?;
+        Ok(Self {
+            encoder: Some(encoder),
+            audio: flags.audio,
+            channels: flags.channels,
+            started: false,
+        })
+    }
+
+    fn on_frame_arrived(
+        &mut self,
+        frame: &mut Frame,
+        _capture_control: InternalCaptureControl,
+    ) -> Result<(), Self::Error> {
+        if self.started {
+            self.send_queued_audio()?;
+        } else {
+            self.audio.try_iter().for_each(drop);
+            self.started = true;
+        }
+        if let Some(encoder) = self.encoder.as_mut() {
+            encoder.send_frame(frame)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn start_video_recording(path: &Path) -> Result<VideoRecording, Box<dyn std::error::Error>> {
+    let monitor = Monitor::primary()?;
+    let (tap, audio) = channel();
+    let recording = start_recording_with_tap(Some(tap))?;
+    let sample_rate = recording.sample_rate;
+    let channels = recording.channels;
+    if !AAC_SAMPLE_RATES.contains(&sample_rate) {
+        stop_recording(recording);
+        return Err(format!("the sample rate {sample_rate}Hz cannot be encoded to AAC").into());
+    }
+    let flags = VideoFlags {
+        path: path.to_path_buf(),
+        width: monitor.width()? & !1,
+        height: monitor.height()? & !1,
+        sample_rate,
+        channels,
+        audio,
+    };
+    let settings = Settings::new(
+        monitor,
+        CursorCaptureSettings::Default,
+        DrawBorderSettings::WithoutBorder,
+        SecondaryWindowSettings::Default,
+        MinimumUpdateIntervalSettings::Custom(Duration::from_secs(1) / FRAME_RATE),
+        DirtyRegionSettings::Default,
+        ColorFormat::Bgra8,
+        flags,
+    );
+    match VideoHandler::start_free_threaded(settings) {
+        Ok(control) => Ok(VideoRecording {
+            sample_rate,
+            channels,
+            recording,
+            control,
+        }),
+        Err(e) => {
+            stop_recording(recording);
+            Err(e.to_string().into())
+        }
+    }
+}
+
+pub fn stop_video_recording(video: VideoRecording) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+    let samples = stop_recording(video.recording);
+    let finished = video.control.callback().lock().finish();
+    let stopped = video.control.stop();
+    finished.map_err(|e| e.to_string())?;
+    stopped.map_err(|e| e.to_string())?;
+    Ok(samples)
+}
 
 fn to_stereo_pcm16(samples: &[f32], channels: u16) -> Vec<u8> {
     let channels = usize::from(channels);

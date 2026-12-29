@@ -36,12 +36,18 @@ pub fn save_image(image: &RgbaImage, path: &Path) -> Result<(), Box<dyn std::err
 }
 
 pub fn start_recording() -> Result<Recording, Box<dyn std::error::Error>> {
+    start_recording_with_tap(None)
+}
+
+pub(crate) fn start_recording_with_tap(
+    tap: Option<Sender<Vec<f32>>>,
+) -> Result<Recording, Box<dyn std::error::Error>> {
     let samples = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&samples);
     let (ready_tx, ready_rx) = channel();
     let (stop_tx, stop_rx) = channel::<()>();
 
-    let thread = std::thread::spawn(move || match build_streams(sink) {
+    let thread = std::thread::spawn(move || match build_streams(sink, tap) {
         Ok((stream, silence, config)) => {
             ready_tx
                 .send(Ok((config.sample_rate, config.channels)))
@@ -71,6 +77,7 @@ pub fn start_recording() -> Result<Recording, Box<dyn std::error::Error>> {
 // エラーはスレッド境界を越えられるようStringで返す。
 fn build_streams(
     sink: Arc<Mutex<Vec<f32>>>,
+    tap: Option<Sender<Vec<f32>>>,
 ) -> Result<(Stream, Stream, cpal::StreamConfig), String> {
     let host = cpal::default_host();
     let device = host
@@ -86,6 +93,9 @@ fn build_streams(
         .build_input_stream(
             config,
             move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                if let Some(tap) = &tap {
+                    let _ = tap.send(data.to_vec());
+                }
                 let data = if started {
                     data
                 } else {
