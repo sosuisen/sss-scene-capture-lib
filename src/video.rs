@@ -3,7 +3,10 @@ use crate::start_recording_with_tap;
 use crate::stop_recording;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
+use std::sync::mpsc::Sender;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 use windows_capture::capture::CaptureControl;
@@ -21,6 +24,7 @@ use windows_capture::settings::ColorFormat;
 use windows_capture::settings::CursorCaptureSettings;
 use windows_capture::settings::DirtyRegionSettings;
 use windows_capture::settings::DrawBorderSettings;
+use windows_capture::settings::GraphicsCaptureItemType;
 use windows_capture::settings::MinimumUpdateIntervalSettings;
 use windows_capture::settings::SecondaryWindowSettings;
 use windows_capture::settings::Settings;
@@ -29,6 +33,7 @@ const FRAME_RATE: u32 = 30;
 const VIDEO_BITRATE: u32 = 15_000_000;
 const PCM_CHANNELS: usize = 2;
 const PCM_BITS: u32 = 16;
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const AAC_SAMPLE_RATES: [u32; 2] = [44_100, 48_000];
 
 type HandlerError = Box<dyn std::error::Error + Send + Sync>;
@@ -42,27 +47,46 @@ pub struct VideoRecording {
 
 struct VideoFlags {
     path: PathBuf,
-    width: u32,
-    height: u32,
     sample_rate: u32,
     channels: u16,
     audio: Receiver<Vec<f32>>,
+    samples: Arc<Mutex<Vec<f32>>>,
+    ready: Sender<()>,
 }
 
 struct VideoHandler {
+    flags: VideoFlags,
     encoder: Option<VideoEncoder>,
-    audio: Receiver<Vec<f32>>,
-    channels: u16,
     started: bool,
 }
 
 impl VideoHandler {
+    fn start(&mut self, frame: &Frame) -> Result<(), HandlerError> {
+        self.encoder = Some(VideoEncoder::new(
+            VideoSettingsBuilder::new(frame.width() & !1, frame.height() & !1)
+                .sub_type(VideoSettingsSubType::H264)
+                .frame_rate(FRAME_RATE)
+                .bitrate(VIDEO_BITRATE),
+            AudioSettingsBuilder::new()
+                .sample_rate(self.flags.sample_rate)
+                .channel_count(PCM_CHANNELS as u32)
+                .bit_per_sample(PCM_BITS),
+            ContainerSettingsBuilder::new(),
+            &self.flags.path,
+        )?);
+        self.flags.audio.try_iter().for_each(drop);
+        self.flags.samples.lock().unwrap().clear();
+        self.started = true;
+        let _ = self.flags.ready.send(());
+        Ok(())
+    }
+
     fn send_queued_audio(&mut self) -> Result<(), HandlerError> {
         let Some(encoder) = self.encoder.as_mut() else {
             return Ok(());
         };
-        for samples in self.audio.try_iter() {
-            encoder.send_audio_buffer(&to_stereo_pcm16(&samples, self.channels), 0)?;
+        for samples in self.flags.audio.try_iter() {
+            encoder.send_audio_buffer(&to_stereo_pcm16(&samples, self.flags.channels), 0)?;
         }
         Ok(())
     }
@@ -81,23 +105,9 @@ impl GraphicsCaptureApiHandler for VideoHandler {
     type Error = HandlerError;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
-        let flags = ctx.flags;
-        let encoder = VideoEncoder::new(
-            VideoSettingsBuilder::new(flags.width, flags.height)
-                .sub_type(VideoSettingsSubType::H264)
-                .frame_rate(FRAME_RATE)
-                .bitrate(VIDEO_BITRATE),
-            AudioSettingsBuilder::new()
-                .sample_rate(flags.sample_rate)
-                .channel_count(PCM_CHANNELS as u32)
-                .bit_per_sample(PCM_BITS),
-            ContainerSettingsBuilder::new(),
-            &flags.path,
-        )?;
         Ok(Self {
-            encoder: Some(encoder),
-            audio: flags.audio,
-            channels: flags.channels,
+            flags: ctx.flags,
+            encoder: None,
             started: false,
         })
     }
@@ -110,8 +120,7 @@ impl GraphicsCaptureApiHandler for VideoHandler {
         if self.started {
             self.send_queued_audio()?;
         } else {
-            self.audio.try_iter().for_each(drop);
-            self.started = true;
+            self.start(frame)?;
         }
         if let Some(encoder) = self.encoder.as_mut() {
             encoder.send_frame(frame)?;
@@ -121,8 +130,15 @@ impl GraphicsCaptureApiHandler for VideoHandler {
 }
 
 pub fn start_video_recording(path: &Path) -> Result<VideoRecording, Box<dyn std::error::Error>> {
-    let monitor = Monitor::primary()?;
+    start(Monitor::primary()?, path)
+}
+
+fn start<T>(item: T, path: &Path) -> Result<VideoRecording, Box<dyn std::error::Error>>
+where
+    T: TryInto<GraphicsCaptureItemType> + Send + 'static,
+{
     let (tap, audio) = channel();
+    let (ready, started) = channel();
     let recording = start_recording_with_tap(Some(tap))?;
     let sample_rate = recording.sample_rate;
     let channels = recording.channels;
@@ -132,14 +148,14 @@ pub fn start_video_recording(path: &Path) -> Result<VideoRecording, Box<dyn std:
     }
     let flags = VideoFlags {
         path: path.to_path_buf(),
-        width: monitor.width()? & !1,
-        height: monitor.height()? & !1,
         sample_rate,
         channels,
         audio,
+        samples: Arc::clone(&recording.samples),
+        ready,
     };
     let settings = Settings::new(
-        monitor,
+        item,
         CursorCaptureSettings::Default,
         DrawBorderSettings::WithoutBorder,
         SecondaryWindowSettings::Default,
@@ -148,21 +164,27 @@ pub fn start_video_recording(path: &Path) -> Result<VideoRecording, Box<dyn std:
         ColorFormat::Bgra8,
         flags,
     );
-    match VideoHandler::start_free_threaded(settings) {
-        Ok(control) => {
-            recording.samples.lock().unwrap().clear();
-            Ok(VideoRecording {
-                sample_rate,
-                channels,
-                recording,
-                control,
-            })
-        }
+    let control = match VideoHandler::start_free_threaded(settings) {
+        Ok(control) => control,
         Err(e) => {
             stop_recording(recording);
-            Err(e.to_string().into())
+            return Err(e.to_string().into());
         }
+    };
+    if started.recv_timeout(FIRST_FRAME_TIMEOUT).is_err() {
+        stop_recording(recording);
+        let reason = match control.stop() {
+            Err(e) => e.to_string(),
+            Ok(()) => "no frame arrived from the capture target".to_string(),
+        };
+        return Err(reason.into());
     }
+    Ok(VideoRecording {
+        sample_rate,
+        channels,
+        recording,
+        control,
+    })
 }
 
 pub fn stop_video_recording(video: VideoRecording) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
