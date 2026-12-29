@@ -329,6 +329,33 @@ mod tests {
         assert!(contains(&bytes, b"mp4a"), "no AAC track");
     }
 
+    // 録画した動画は60fpsである。
+    #[test]
+    fn a_recorded_video_has_sixty_frames_per_second() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join("sss_video_has_sixty_frames");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("video.mp4");
+
+        let recording = start_video_recording(&path).unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        stop_video_recording(recording).unwrap();
+
+        let rate = crate::crop::open_clip(&path)
+            .unwrap()
+            .GetVideoEncodingProperties()
+            .unwrap()
+            .FrameRate()
+            .unwrap();
+        let frames_per_second =
+            f64::from(rate.Numerator().unwrap()) / f64::from(rate.Denominator().unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            (frames_per_second - 60.0).abs() < 1.0,
+            "the video has {frames_per_second} frames per second"
+        );
+    }
+
     fn foreground_window() -> isize {
         Window::foreground().unwrap().as_raw_hwnd() as isize
     }
