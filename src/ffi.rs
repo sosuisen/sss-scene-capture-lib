@@ -255,4 +255,19 @@ mod tests {
             SSS_ERR_INVALID_PATH
         );
     }
+
+    // sss_start_video_recordingは、0以外のIDを返す。
+    #[test]
+    fn sss_start_video_recording_returns_non_zero_id() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = std::env::temp_dir().join("sss_ffi_test_start_video.mp4");
+        let c_video = CString::new(video.to_str().unwrap()).unwrap();
+
+        let id = sss_start_video_recording(c_video.as_ptr());
+
+        assert_ne!(id, 0);
+        let recording = VIDEO_RECORDINGS.lock().unwrap().remove(&id).unwrap();
+        stop_video_recording(recording).unwrap();
+        std::fs::remove_file(&video).unwrap();
+    }
 }
