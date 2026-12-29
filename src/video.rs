@@ -28,6 +28,8 @@ use windows_capture::settings::GraphicsCaptureItemType;
 use windows_capture::settings::MinimumUpdateIntervalSettings;
 use windows_capture::settings::SecondaryWindowSettings;
 use windows_capture::settings::Settings;
+use windows_capture::window::Window;
+use xcap::image::RgbaImage;
 
 const FRAME_RATE: u32 = 30;
 const VIDEO_BITRATE: u32 = 15_000_000;
@@ -131,6 +133,90 @@ impl GraphicsCaptureApiHandler for VideoHandler {
 
 pub fn start_video_recording(path: &Path) -> Result<VideoRecording, Box<dyn std::error::Error>> {
     start(Monitor::primary()?, path)
+}
+
+pub fn start_window_video_recording(
+    handle: isize,
+    path: &Path,
+) -> Result<VideoRecording, Box<dyn std::error::Error>> {
+    start(window(handle)?, path)
+}
+
+pub struct WindowInfo {
+    pub handle: isize,
+    pub title: String,
+}
+
+pub fn list_windows() -> Result<Vec<WindowInfo>, Box<dyn std::error::Error>> {
+    let windows = Window::enumerate()?
+        .into_iter()
+        .filter_map(|window| {
+            let title = window.title().ok()?;
+            (!title.is_empty()).then(|| WindowInfo {
+                handle: window.as_raw_hwnd() as isize,
+                title,
+            })
+        })
+        .collect();
+    Ok(windows)
+}
+
+pub fn capture_window(handle: isize) -> Result<RgbaImage, Box<dyn std::error::Error>> {
+    let (image, captured) = channel();
+    let settings = Settings::new(
+        window(handle)?,
+        CursorCaptureSettings::WithoutCursor,
+        DrawBorderSettings::WithoutBorder,
+        SecondaryWindowSettings::Default,
+        MinimumUpdateIntervalSettings::Default,
+        DirtyRegionSettings::Default,
+        ColorFormat::Rgba8,
+        image,
+    );
+    let control = ScreenshotHandler::start_free_threaded(settings).map_err(|e| e.to_string())?;
+    let image = captured.recv_timeout(FIRST_FRAME_TIMEOUT);
+    control.stop().map_err(|e| e.to_string())?;
+    Ok(image.map_err(|_| "no frame arrived from the window")?)
+}
+
+struct ScreenshotHandler {
+    image: Option<Sender<RgbaImage>>,
+}
+
+impl GraphicsCaptureApiHandler for ScreenshotHandler {
+    type Flags = Sender<RgbaImage>;
+    type Error = HandlerError;
+
+    fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
+        Ok(Self {
+            image: Some(ctx.flags),
+        })
+    }
+
+    fn on_frame_arrived(
+        &mut self,
+        frame: &mut Frame,
+        _capture_control: InternalCaptureControl,
+    ) -> Result<(), Self::Error> {
+        let Some(image) = self.image.take() else {
+            return Ok(());
+        };
+        let buffer = frame.buffer()?;
+        let mut pixels = Vec::new();
+        let pixels = buffer.as_nopadding_buffer(&mut pixels).to_vec();
+        let captured = RgbaImage::from_raw(buffer.width(), buffer.height(), pixels)
+            .ok_or("the frame has an unexpected size")?;
+        let _ = image.send(captured);
+        Ok(())
+    }
+}
+
+fn window(handle: isize) -> Result<Window, Box<dyn std::error::Error>> {
+    let window = Window::from_raw_hwnd(handle as *mut std::ffi::c_void);
+    if !window.is_valid() {
+        return Err("window not found".into());
+    }
+    Ok(window)
 }
 
 fn start<T>(item: T, path: &Path) -> Result<VideoRecording, Box<dyn std::error::Error>>
