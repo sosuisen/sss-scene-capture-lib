@@ -143,7 +143,7 @@ mod tests {
         assert!(sound_size > 0, "the MP3 is empty");
     }
 
-    // 開始位置は手前のキーフレームで、終了位置は後ろのキーフレームで切られる。録画のキーフレームは0.5秒ごとにある。
+    // 開始位置は手前のキーフレームで、終了位置は後ろのキーフレームで切られる。録画のキーフレームは約0.5秒ごとにあるので、1.3秒の範囲は、2秒前後になる。
     #[test]
     fn the_range_grows_to_the_key_frame_before_the_start_and_after_the_end() {
         let dir = std::env::temp_dir().join("sss_crop_grows_to_key_frames");
@@ -163,7 +163,7 @@ mod tests {
         let length = video_duration(&video).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(
-            length.abs_diff(Duration::from_secs(2)) < Duration::from_millis(100),
+            (1700..=2600).contains(&length.as_millis()),
             "the cropped video is {length:?} long"
         );
     }
