@@ -2,6 +2,7 @@
 
 use crate::Recording;
 use crate::capture_primary_monitor;
+use crate::crop::crop_video;
 use crate::save_image;
 use crate::save_mp3;
 use crate::save_wav;
@@ -21,6 +22,7 @@ use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 // 録音のレジストリ。所有権はここにあり、呼び出し側はIDの数値だけを持つ。
 static RECORDINGS: LazyLock<Mutex<HashMap<u64, Recording>>> =
@@ -127,6 +129,32 @@ pub extern "C" fn sss_capture_window(window: i64, path: *const c_char) -> i32 {
             return SSS_ERR_CAPTURE_FAILED;
         };
         match save_image(&image, path) {
+            Ok(()) => SSS_OK,
+            Err(_) => SSS_ERR_SAVE_FAILED,
+        }
+    })
+    .unwrap_or(SSS_ERR_PANIC)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sss_crop_video(
+    source_path: *const c_char,
+    start_ms: u64,
+    end_ms: u64,
+    video_path: *const c_char,
+    sound_path: *const c_char,
+) -> i32 {
+    std::panic::catch_unwind(|| {
+        let (Some(source), Some(video), Some(sound)) = (
+            path_from_c(source_path),
+            path_from_c(video_path),
+            path_from_c(sound_path),
+        ) else {
+            return SSS_ERR_INVALID_PATH;
+        };
+        let start = Duration::from_millis(start_ms);
+        let end = Duration::from_millis(end_ms);
+        match crop_video(source, start, end, video, sound) {
             Ok(()) => SSS_OK,
             Err(_) => SSS_ERR_SAVE_FAILED,
         }
