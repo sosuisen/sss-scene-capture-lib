@@ -147,6 +147,57 @@ mod tests {
         assert!(sound_size > 0, "the MP3 is empty");
     }
 
+    // 開始位置は手前のキーフレームで、終了位置は後ろのキーフレームで切られる。録画のキーフレームは0.5秒ごとにある。
+    #[test]
+    fn the_range_grows_to_the_key_frame_before_the_start_and_after_the_end() {
+        let dir = std::env::temp_dir().join("sss_crop_grows_to_key_frames");
+        let source = record(&dir, 4);
+        let video = dir.join("cropped.mp4");
+        let sound = dir.join("cropped.mp3");
+
+        crop_video(
+            &source,
+            Duration::from_millis(1300),
+            Duration::from_millis(2600),
+            &video,
+            &sound,
+        )
+        .unwrap();
+
+        let length = video_duration(&video).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            length.abs_diff(Duration::from_secs(2)) < Duration::from_millis(100),
+            "the cropped video is {length:?} long"
+        );
+    }
+
+    // MP3の長さは、切り出した動画の長さと同じである。
+    #[test]
+    fn the_mp3_is_as_long_as_the_cropped_video() {
+        let dir = std::env::temp_dir().join("sss_crop_mp3_matches_the_video");
+        let source = record(&dir, 4);
+        let video = dir.join("cropped.mp4");
+        let sound = dir.join("cropped.mp3");
+
+        crop_video(
+            &source,
+            Duration::from_millis(1300),
+            Duration::from_millis(2600),
+            &video,
+            &sound,
+        )
+        .unwrap();
+
+        let video_length = video_duration(&video).unwrap();
+        let sound_length = video_duration(&sound).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            sound_length.abs_diff(video_length) < Duration::from_millis(150),
+            "the MP3 is {sound_length:?} long, the video is {video_length:?} long"
+        );
+    }
+
     // 終了位置が開始位置以下のとき、エラーになり、何も書かれない。
     #[test]
     fn an_end_that_is_not_after_the_start_is_an_error() {
