@@ -374,3 +374,4 @@ pub(crate) mod tests {
 }
 
 pub mod ffi;
+pub mod video;

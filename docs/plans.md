@@ -1,23 +1,23 @@
+2026-12-29 ギア5速：テストもコードもAIが書く。人間は仕様書やADRを作成するだけで、コードレビューはしない
+
 # plans
 
 TDDで現在対象としているタスクの作業用todo。使い捨て。
 
 ### テストリスト
 
-- [x] サウンドはMP3に変換して保存することもできる
-  - [x] 音声がMP3として指定のファイル名で保存される（save_mp3）。
+プライマリーモニターの映像とシステムサウンドをMP4（H.264＋AAC、30fps、モニターの解像度のまま）に録る。サウンドは今までどおり別ファイルにも保存する。
 
-- [x] s+Enterで、現在のプライマリーモニターのスクリーンショットで置換される
-
-- [x] Javaから呼ぶ（C ABIのFFIを追加する。設計はADR-003、ADR-005）
-  - [x] sss_start_recordingは0以外のIDを返す
-  - [x] 無効なIDでsss_stop_recordingを呼ぶと、エラーコードを返す
-  - [ ] sss_stop_recordingは、形式コードWAVで指定パスにファイルを書き、0を返す
-  - [ ] sss_stop_recordingは、形式コードMP3で指定パスにファイルを書き、0を返す
-  - [x] 同じIDで2回目のsss_stop_recordingを呼ぶと、エラーコードを返す
-  - [x] 不正な形式コードを渡すと、エラーコードを返す（録音は止めない）
-  - [x] パスがNULLのとき、エラーコードを返す
-  - [x] sss_capture_primary_monitorは、指定パスにPNGを書き、0を返す
-  - [x] Cargo.tomlのcrate-typeにcdylibを足し、DLLが生成される
-  - [x] READMEにJava（FFM API）からの呼び出し例を書く
-  - [x] ADR-005（形式コードとスクリーンショットのFFI）を書く
+- [ ] ステレオのf32サンプルは、16ビットPCMのリトルエンディアンのバイト列になる
+- [ ] 3チャンネル以上のサンプルは、先頭の2チャンネルだけが残る
+- [ ] モノラルのサンプルは、左右に同じ値が入る
+- [ ] 範囲を超えたサンプルは、16ビットの上限と下限に丸められる
+- [ ] 録画を1秒間実行して止めると、指定パスにMP4が書かれる
+- [ ] 録画を止めると、録音したサンプル列が返る
+- [ ] sss_start_video_recordingは、0以外のIDを返す
+- [ ] sss_start_video_recordingは、パスがNULLのとき0を返す
+- [ ] sss_stop_video_recordingは、動画を閉じ、サウンドを指定パスに書き、SSS_OKを返す
+- [ ] 無効なIDでsss_stop_video_recordingを呼ぶと、SSS_ERR_INVALID_IDを返す
+- [ ] 不正な形式コードを渡すと、SSS_ERR_INVALID_FORMATを返す。録画は止めない
+- [ ] サウンドのパスがNULLのとき、SSS_ERR_INVALID_PATHを返す。録画は止めない
+- [ ] docs/ffi.mdとREADMEに録画の関数を書く
