@@ -217,6 +217,8 @@ mod tests {
     use crate::tests::play_test_tone;
     use std::time::Duration;
 
+    const NO_SUCH_WINDOW: isize = 1;
+
     fn contains(bytes: &[u8], needle: &[u8]) -> bool {
         bytes.windows(needle.len()).any(|window| window == needle)
     }
@@ -239,6 +241,66 @@ mod tests {
         assert_eq!(&bytes[4..8], b"ftyp", "not an MP4 file");
         assert!(contains(&bytes, b"avc1"), "no H.264 track");
         assert!(contains(&bytes, b"mp4a"), "no AAC track");
+    }
+
+    fn foreground_window() -> isize {
+        Window::foreground().unwrap().as_raw_hwnd() as isize
+    }
+
+    // ウィンドウを指定して録画を1秒間実行して止めると、指定パスにH.264のMP4が書かれる。
+    #[test]
+    fn recording_a_window_for_one_second_writes_an_mp4_to_the_given_path() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join("sss_video_window_writes_an_mp4");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("video.mp4");
+
+        let recording = start_window_video_recording(foreground_window(), &path).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        stop_video_recording(recording).unwrap();
+
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(&bytes[4..8], b"ftyp", "not an MP4 file");
+        assert!(contains(&bytes, b"avc1"), "no H.264 track");
+    }
+
+    // 存在しないウィンドウでは、録画を始められない。
+    #[test]
+    fn recording_cannot_start_for_a_window_that_does_not_exist() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let path = std::env::temp_dir().join("sss_video_no_such_window.mp4");
+
+        let result = start_window_video_recording(NO_SUCH_WINDOW, &path);
+
+        assert!(result.is_err());
+        assert!(!path.exists(), "no file must be written");
+    }
+
+    // ウィンドウの一覧に、最前面のウィンドウがタイトルつきで入っている。
+    #[test]
+    fn the_window_list_has_the_foreground_window_with_its_title() {
+        let foreground = foreground_window();
+
+        let windows = list_windows().unwrap();
+
+        let found = windows.iter().find(|w| w.handle == foreground).unwrap();
+        assert!(!found.title.is_empty());
+    }
+
+    // 指定したウィンドウのスクリーンショットが撮れる。
+    #[test]
+    fn captures_a_screenshot_of_the_given_window() {
+        let image = capture_window(foreground_window()).unwrap();
+
+        assert!(image.width() > 0);
+        assert!(image.height() > 0);
+    }
+
+    // 存在しないウィンドウのスクリーンショットは、エラーになる。
+    #[test]
+    fn capturing_a_window_that_does_not_exist_is_an_error() {
+        assert!(capture_window(NO_SUCH_WINDOW).is_err());
     }
 
     // 録画を止めると、録音したサンプル列が返る。
