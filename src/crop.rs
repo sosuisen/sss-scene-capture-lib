@@ -52,7 +52,7 @@ pub fn video_duration(path: &Path) -> CropResult<Duration> {
     Ok(from_time_span(open_clip(path)?.OriginalDuration()?))
 }
 
-fn open_clip(path: &Path) -> CropResult<MediaClip> {
+pub(crate) fn open_clip(path: &Path) -> CropResult<MediaClip> {
     let file = StorageFile::GetFileFromPathAsync(&absolute(path)?)?.join()?;
     Ok(MediaClip::CreateFromFileAsync(&file)?.join()?)
 }

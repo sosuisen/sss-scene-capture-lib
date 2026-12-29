@@ -31,8 +31,8 @@ use windows_capture::settings::Settings;
 use windows_capture::window::Window;
 use xcap::image::RgbaImage;
 
-const FRAME_RATE: u32 = 30;
-const VIDEO_BITRATE: u32 = 15_000_000;
+const FRAME_RATE: u32 = 60;
+const VIDEO_BITRATE: u32 = 30_000_000;
 const PCM_CHANNELS: usize = 2;
 const PCM_BITS: u32 = 16;
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -327,6 +327,33 @@ mod tests {
         assert_eq!(&bytes[4..8], b"ftyp", "not an MP4 file");
         assert!(contains(&bytes, b"avc1"), "no H.264 track");
         assert!(contains(&bytes, b"mp4a"), "no AAC track");
+    }
+
+    // 録画した動画は60fpsである。
+    #[test]
+    fn a_recorded_video_has_sixty_frames_per_second() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join("sss_video_has_sixty_frames");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("video.mp4");
+
+        let recording = start_video_recording(&path).unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        stop_video_recording(recording).unwrap();
+
+        let rate = crate::crop::open_clip(&path)
+            .unwrap()
+            .GetVideoEncodingProperties()
+            .unwrap()
+            .FrameRate()
+            .unwrap();
+        let frames_per_second =
+            f64::from(rate.Numerator().unwrap()) / f64::from(rate.Denominator().unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            (frames_per_second - 60.0).abs() < 1.0,
+            "the video has {frames_per_second} frames per second"
+        );
     }
 
     fn foreground_window() -> isize {

@@ -44,7 +44,7 @@
 `sss_start_window_video_recording`のIDも、`sss_stop_video_recording`で止める。
 
 録音のIDと録画のIDは別のものである。`sss_start_video_recording`のIDは、`sss_stop_video_recording`にだけ渡せる。
-MP4は、H.264（30fps、モニターの解像度のまま）とAACである。
+MP4は、H.264（60fps、30Mbps、モニターの解像度のまま）とAACである。
 
 Java 22以降のFFM APIから呼ぶ例。JNIやJNAは不要である。
 
