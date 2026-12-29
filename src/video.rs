@@ -149,12 +149,15 @@ pub fn start_video_recording(path: &Path) -> Result<VideoRecording, Box<dyn std:
         flags,
     );
     match VideoHandler::start_free_threaded(settings) {
-        Ok(control) => Ok(VideoRecording {
-            sample_rate,
-            channels,
-            recording,
-            control,
-        }),
+        Ok(control) => {
+            recording.samples.lock().unwrap().clear();
+            Ok(VideoRecording {
+                sample_rate,
+                channels,
+                recording,
+                control,
+            })
+        }
         Err(e) => {
             stop_recording(recording);
             Err(e.to_string().into())

@@ -7,6 +7,9 @@ use crate::save_mp3;
 use crate::save_wav;
 use crate::start_recording;
 use crate::stop_recording;
+use crate::video::VideoRecording;
+use crate::video::start_video_recording;
+use crate::video::stop_video_recording;
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::ffi::c_char;
@@ -18,6 +21,9 @@ use std::sync::atomic::Ordering;
 
 // 録音のレジストリ。所有権はここにあり、呼び出し側はIDの数値だけを持つ。
 static RECORDINGS: LazyLock<Mutex<HashMap<u64, Recording>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+static VIDEO_RECORDINGS: LazyLock<Mutex<HashMap<u64, VideoRecording>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 // IDは1から単調増加で、再利用しない。0は失敗を表すために予約する。
@@ -46,6 +52,22 @@ pub extern "C" fn sss_start_recording() -> u64 {
         };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         RECORDINGS.lock().unwrap().insert(id, recording);
+        id
+    })
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sss_start_video_recording(video_path: *const c_char) -> u64 {
+    std::panic::catch_unwind(|| {
+        let Some(video_path) = path_from_c(video_path) else {
+            return 0;
+        };
+        let Ok(recording) = start_video_recording(video_path) else {
+            return 0;
+        };
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        VIDEO_RECORDINGS.lock().unwrap().insert(id, recording);
         id
     })
     .unwrap_or(0)
