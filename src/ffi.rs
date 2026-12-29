@@ -346,4 +346,44 @@ mod tests {
         assert_eq!(&video_bytes[4..8], b"ftyp", "not an MP4 file");
         assert_eq!(sound_bytes[0], 0xFF, "not an MP3 frame");
     }
+
+    // sss_start_video_recordingは、パスがNULLのとき0を返す。
+    #[test]
+    fn sss_start_video_recording_returns_zero_for_null_path() {
+        assert_eq!(sss_start_video_recording(std::ptr::null()), 0);
+    }
+
+    // 無効なIDでsss_stop_video_recordingを呼ぶと、SSS_ERR_INVALID_IDを返す。
+    #[test]
+    fn sss_stop_video_recording_returns_invalid_id_error_for_unknown_id() {
+        let sound = CString::new("unused.mp3").unwrap();
+
+        let code = sss_stop_video_recording(u64::MAX, SSS_FORMAT_MP3, sound.as_ptr());
+
+        assert_eq!(code, SSS_ERR_INVALID_ID);
+    }
+
+    // 不正な形式コードやNULLのパスを渡すと、エラーコードを返す。録画は止めない。
+    #[test]
+    fn sss_stop_video_recording_returns_an_error_for_bad_arguments_and_keeps_recording() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = std::env::temp_dir().join("sss_ffi_test_bad_arguments.mp4");
+        let sound = std::env::temp_dir().join("sss_ffi_test_bad_arguments.wav");
+        let c_video = CString::new(video.to_str().unwrap()).unwrap();
+        let c_sound = CString::new(sound.to_str().unwrap()).unwrap();
+        let id = sss_start_video_recording(c_video.as_ptr());
+
+        let bad_format = sss_stop_video_recording(id, 99, c_sound.as_ptr());
+        let null_path = sss_stop_video_recording(id, SSS_FORMAT_WAV, std::ptr::null());
+
+        assert_eq!(bad_format, SSS_ERR_INVALID_FORMAT);
+        assert_eq!(null_path, SSS_ERR_INVALID_PATH);
+        assert!(!sound.exists(), "bad arguments must not write a file");
+        assert_eq!(
+            sss_stop_video_recording(id, SSS_FORMAT_WAV, c_sound.as_ptr()),
+            SSS_OK
+        );
+        std::fs::remove_file(&video).unwrap();
+        std::fs::remove_file(&sound).unwrap();
+    }
 }
