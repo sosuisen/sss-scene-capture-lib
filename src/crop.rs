@@ -1,7 +1,103 @@
+use std::path::Path;
+use std::time::Duration;
+use windows::Foundation::TimeSpan;
+use windows::Media::Editing::MediaClip;
+use windows::Media::Editing::MediaComposition;
+use windows::Media::Editing::MediaTrimmingPreference;
+use windows::Media::MediaProperties::AudioEncodingQuality;
+use windows::Media::MediaProperties::MediaEncodingProfile;
+use windows::Media::Transcoding::TranscodeFailureReason;
+use windows::Storage::CreationCollisionOption;
+use windows::Storage::StorageFile;
+use windows::Storage::StorageFolder;
+use windows::core::HSTRING;
+
+type CropResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+const TICKS_PER_SECOND: u128 = 10_000_000;
+
+pub fn crop_video(
+    source: &Path,
+    start: Duration,
+    end: Duration,
+    video_out: &Path,
+    sound_out: &Path,
+) -> CropResult<()> {
+    let clip = open_clip(source)?;
+    let total = from_time_span(clip.OriginalDuration()?);
+    let end = end.min(total);
+    if end <= start {
+        return Err("the end of the range must be after its start".into());
+    }
+    clip.SetTrimTimeFromStart(to_time_span(start))?;
+    clip.SetTrimTimeFromEnd(to_time_span(total - end))?;
+    let composition = MediaComposition::new()?;
+    composition.Clips()?.Append(&clip)?;
+
+    let video = create_file(video_out)?;
+    let rendered = composition
+        .RenderToFileWithTrimmingPreferenceAsync(&video, MediaTrimmingPreference::Precise)?
+        .join()?;
+    require_rendered(rendered, "video")?;
+
+    let sound = create_file(sound_out)?;
+    let profile = MediaEncodingProfile::CreateMp3(AudioEncodingQuality::High)?;
+    let rendered = composition
+        .RenderToFileWithProfileAsync(&sound, MediaTrimmingPreference::Precise, &profile)?
+        .join()?;
+    require_rendered(rendered, "sound")
+}
+
+pub fn video_duration(path: &Path) -> CropResult<Duration> {
+    Ok(from_time_span(open_clip(path)?.OriginalDuration()?))
+}
+
+fn open_clip(path: &Path) -> CropResult<MediaClip> {
+    let file = StorageFile::GetFileFromPathAsync(&absolute(path)?)?.join()?;
+    Ok(MediaClip::CreateFromFileAsync(&file)?.join()?)
+}
+
+fn create_file(path: &Path) -> CropResult<StorageFile> {
+    let folder = path.parent().ok_or("the output path has no folder")?;
+    let name = path.file_name().ok_or("the output path has no file name")?;
+    let folder = StorageFolder::GetFolderFromPathAsync(&absolute(folder)?)?.join()?;
+    Ok(folder
+        .CreateFileAsync(
+            &HSTRING::from(name),
+            CreationCollisionOption::ReplaceExisting,
+        )?
+        .join()?)
+}
+
+fn absolute(path: &Path) -> CropResult<HSTRING> {
+    Ok(HSTRING::from(std::path::absolute(path)?.as_os_str()))
+}
+
+fn require_rendered(reason: TranscodeFailureReason, what: &str) -> CropResult<()> {
+    if reason == TranscodeFailureReason::None {
+        return Ok(());
+    }
+    Err(format!("the {what} could not be rendered: reason {}", reason.0).into())
+}
+
+fn to_time_span(duration: Duration) -> TimeSpan {
+    TimeSpan {
+        Duration: (duration.as_nanos() / 100) as i64,
+    }
+}
+
+fn from_time_span(span: TimeSpan) -> Duration {
+    let ticks = span.Duration.max(0) as u128;
+    Duration::new(
+        (ticks / TICKS_PER_SECOND) as u64,
+        (ticks % TICKS_PER_SECOND) as u32 * 100,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::AUDIO_DEVICE;
+    use crate::tests::AUDIO_DEVICE;
     use crate::video::start_video_recording;
     use crate::video::stop_video_recording;
     use std::path::Path;
