@@ -620,6 +620,22 @@ mod tests {
         assert_eq!(null_path, 0);
     }
 
+    // sss_start_window_video_recordingは、カーソルのコードが不正なとき0を返し、動画を書かない。
+    #[test]
+    fn sss_start_window_video_recording_returns_zero_for_an_invalid_cursor_code() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = std::env::temp_dir().join("sss_ffi_test_window_bad_cursor.mp4");
+        let c_video = CString::new(video.to_str().unwrap()).unwrap();
+
+        let id = sss_start_window_video_recording(foreground_window(), c_video.as_ptr(), 99);
+
+        assert_eq!(id, 0);
+        assert!(
+            !video.exists(),
+            "an invalid cursor code must not write a file"
+        );
+    }
+
     // sss_crop_videoは、動画とMP3を指定パスに書き、SSS_OKを返す。
     #[test]
     fn sss_crop_video_writes_the_video_and_the_sound() {
