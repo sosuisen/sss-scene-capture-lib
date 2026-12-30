@@ -112,13 +112,19 @@ pub extern "C" fn sss_stop_recording(id: u64, format: i32, path: *const c_char) 
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn sss_start_window_video_recording(window: i64, video_path: *const c_char) -> u64 {
+pub extern "C" fn sss_start_window_video_recording(
+    window: i64,
+    video_path: *const c_char,
+    cursor: i32,
+) -> u64 {
     std::panic::catch_unwind(|| {
         let Some(video_path) = path_from_c(video_path) else {
             return 0;
         };
-        let Ok(recording) =
-            start_window_video_recording(window as isize, video_path, Cursor::Shown)
+        let Some(cursor) = cursor_from_code(cursor) else {
+            return 0;
+        };
+        let Ok(recording) = start_window_video_recording(window as isize, video_path, cursor)
         else {
             return 0;
         };
@@ -596,7 +602,11 @@ mod tests {
         let c_video = CString::new(video.to_str().unwrap()).unwrap();
         let c_sound = CString::new(sound.to_str().unwrap()).unwrap();
 
-        let id = sss_start_window_video_recording(foreground_window(), c_video.as_ptr());
+        let id = sss_start_window_video_recording(
+            foreground_window(),
+            c_video.as_ptr(),
+            SSS_CURSOR_HIDDEN,
+        );
 
         assert_ne!(id, 0);
         assert_eq!(
@@ -613,8 +623,13 @@ mod tests {
         let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
         let video = CString::new("unused.mp4").unwrap();
 
-        let missing = sss_start_window_video_recording(NO_SUCH_WINDOW, video.as_ptr());
-        let null_path = sss_start_window_video_recording(foreground_window(), std::ptr::null());
+        let missing =
+            sss_start_window_video_recording(NO_SUCH_WINDOW, video.as_ptr(), SSS_CURSOR_SHOWN);
+        let null_path = sss_start_window_video_recording(
+            foreground_window(),
+            std::ptr::null(),
+            SSS_CURSOR_SHOWN,
+        );
 
         assert_eq!(missing, 0);
         assert_eq!(null_path, 0);
