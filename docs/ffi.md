@@ -8,14 +8,15 @@
 | `u64 sss_start_recording()` | 録音を始め、IDを返す。0は失敗 |
 | `i32 sss_stop_recording(u64 id, i32 format, const char* path)` | IDの録音を止め、`path`に保存する。0は成功 |
 | `i32 sss_capture_primary_monitor(const char* path)` | プライマリーモニターをPNGとして`path`に保存する。0は成功 |
-| `u64 sss_start_video_recording(const char* video_path)` | プライマリーモニターの映像とシステムサウンドを、`video_path`のMP4に録り始め、IDを返す。0は失敗 |
-| `u64 sss_start_window_video_recording(i64 window, const char* video_path)` | `window`のウィンドウの映像とシステムサウンドを、`video_path`のMP4に録り始め、IDを返す。0は失敗 |
+| `u64 sss_start_video_recording(const char* video_path, i32 cursor)` | プライマリーモニターの映像とシステムサウンドを、`video_path`のMP4に録り始め、IDを返す。0は失敗 |
+| `u64 sss_start_window_video_recording(i64 window, const char* video_path, i32 cursor)` | `window`のウィンドウの映像とシステムサウンドを、`video_path`のMP4に録り始め、IDを返す。0は失敗 |
 | `i32 sss_capture_window(i64 window, const char* path)` | `window`のウィンドウをPNGとして`path`に保存する。0は成功 |
 | `usize sss_list_windows(char* buffer, usize capacity)` | 録れるウィンドウの一覧を`buffer`に書き、必要なバイト数を返す |
 | `i32 sss_crop_video(const char* source_path, u64 start_ms, u64 end_ms, const char* video_path, const char* sound_path)` | 動画の`start_ms`から`end_ms`までを、`video_path`のMP4と`sound_path`のMP3に切り出す。0は成功 |
 | `i32 sss_stop_video_recording(u64 id, i32 format, const char* sound_path)` | IDの録画を止めてMP4を閉じ、サウンドを`sound_path`に保存する。0は成功 |
 
 `format`は`0`がWAV、`1`がMP3である。`path`はUTF-8のNUL終端文字列である。
+`cursor`は、マウスカーソルを動画に映すかどうかである。`0`は映さない、`1`は映す。それ以外の値では、録画を始めずに`0`を返す。
 
 戻り値のコードは次の通り。
 
