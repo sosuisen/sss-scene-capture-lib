@@ -437,6 +437,19 @@ mod tests {
         );
     }
 
+    // カーソルを映さない指定は、キャプチャの設定でカーソルなしになる。映す指定は、カーソルありになる。
+    #[test]
+    fn a_hidden_cursor_becomes_the_setting_without_the_cursor_and_a_shown_one_with_it() {
+        assert_eq!(
+            CursorCaptureSettings::from(Cursor::Hidden),
+            CursorCaptureSettings::WithoutCursor
+        );
+        assert_eq!(
+            CursorCaptureSettings::from(Cursor::Shown),
+            CursorCaptureSettings::WithCursor
+        );
+    }
+
     // ステレオのf32サンプルは、16ビットPCMのリトルエンディアンのバイト列になる。
     #[test]
     fn stereo_f32_samples_become_16_bit_little_endian_pcm_bytes() {
