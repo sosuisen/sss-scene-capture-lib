@@ -453,6 +453,22 @@ mod tests {
         assert_eq!(sss_start_video_recording(std::ptr::null()), 0);
     }
 
+    // sss_start_video_recordingは、カーソルのコードが不正なとき0を返し、動画を書かない。
+    #[test]
+    fn sss_start_video_recording_returns_zero_for_an_invalid_cursor_code() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = std::env::temp_dir().join("sss_ffi_test_bad_cursor.mp4");
+        let c_video = CString::new(video.to_str().unwrap()).unwrap();
+
+        let id = sss_start_video_recording(c_video.as_ptr(), 99);
+
+        assert_eq!(id, 0);
+        assert!(
+            !video.exists(),
+            "an invalid cursor code must not write a file"
+        );
+    }
+
     // 無効なIDでsss_stop_video_recordingを呼ぶと、SSS_ERR_INVALID_IDを返す。
     #[test]
     fn sss_stop_video_recording_returns_invalid_id_error_for_unknown_id() {
