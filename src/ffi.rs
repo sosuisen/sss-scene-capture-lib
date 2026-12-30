@@ -8,6 +8,7 @@ use crate::save_mp3;
 use crate::save_wav;
 use crate::start_recording;
 use crate::stop_recording;
+use crate::video::Cursor;
 use crate::video::VideoRecording;
 use crate::video::capture_window;
 use crate::video::list_windows;
@@ -68,7 +69,7 @@ pub extern "C" fn sss_start_video_recording(video_path: *const c_char) -> u64 {
         let Some(video_path) = path_from_c(video_path) else {
             return 0;
         };
-        let Ok(recording) = start_video_recording(video_path) else {
+        let Ok(recording) = start_video_recording(video_path, Cursor::Shown) else {
             return 0;
         };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
@@ -109,7 +110,9 @@ pub extern "C" fn sss_start_window_video_recording(window: i64, video_path: *con
         let Some(video_path) = path_from_c(video_path) else {
             return 0;
         };
-        let Ok(recording) = start_window_video_recording(window as isize, video_path) else {
+        let Ok(recording) =
+            start_window_video_recording(window as isize, video_path, Cursor::Shown)
+        else {
             return 0;
         };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
