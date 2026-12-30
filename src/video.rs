@@ -40,6 +40,21 @@ const AAC_SAMPLE_RATES: [u32; 2] = [44_100, 48_000];
 
 type HandlerError = Box<dyn std::error::Error + Send + Sync>;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Cursor {
+    Shown,
+    Hidden,
+}
+
+impl From<Cursor> for CursorCaptureSettings {
+    fn from(cursor: Cursor) -> Self {
+        match cursor {
+            Cursor::Shown => Self::WithCursor,
+            Cursor::Hidden => Self::WithoutCursor,
+        }
+    }
+}
+
 pub struct VideoRecording {
     pub sample_rate: u32,
     pub channels: u16,
@@ -131,15 +146,19 @@ impl GraphicsCaptureApiHandler for VideoHandler {
     }
 }
 
-pub fn start_video_recording(path: &Path) -> Result<VideoRecording, Box<dyn std::error::Error>> {
-    start(Monitor::primary()?, path)
+pub fn start_video_recording(
+    path: &Path,
+    cursor: Cursor,
+) -> Result<VideoRecording, Box<dyn std::error::Error>> {
+    start(Monitor::primary()?, path, cursor)
 }
 
 pub fn start_window_video_recording(
     handle: isize,
     path: &Path,
+    cursor: Cursor,
 ) -> Result<VideoRecording, Box<dyn std::error::Error>> {
-    start(window(handle)?, path)
+    start(window(handle)?, path, cursor)
 }
 
 pub struct WindowInfo {
@@ -219,7 +238,11 @@ fn window(handle: isize) -> Result<Window, Box<dyn std::error::Error>> {
     Ok(window)
 }
 
-fn start<T>(item: T, path: &Path) -> Result<VideoRecording, Box<dyn std::error::Error>>
+fn start<T>(
+    item: T,
+    path: &Path,
+    cursor: Cursor,
+) -> Result<VideoRecording, Box<dyn std::error::Error>>
 where
     T: TryInto<GraphicsCaptureItemType> + Send + 'static,
 {
@@ -242,7 +265,7 @@ where
     };
     let settings = Settings::new(
         item,
-        CursorCaptureSettings::Default,
+        cursor.into(),
         DrawBorderSettings::WithoutBorder,
         SecondaryWindowSettings::Default,
         MinimumUpdateIntervalSettings::Custom(Duration::from_secs(1) / FRAME_RATE),
@@ -318,7 +341,7 @@ mod tests {
         let path = dir.join("video.mp4");
         let _tone = play_test_tone().unwrap();
 
-        let recording = start_video_recording(&path).unwrap();
+        let recording = start_video_recording(&path, Cursor::Shown).unwrap();
         std::thread::sleep(Duration::from_secs(1));
         stop_video_recording(recording).unwrap();
 
@@ -337,7 +360,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("video.mp4");
 
-        let recording = start_video_recording(&path).unwrap();
+        let recording = start_video_recording(&path, Cursor::Shown).unwrap();
         std::thread::sleep(Duration::from_secs(2));
         stop_video_recording(recording).unwrap();
 
@@ -368,7 +391,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("video.mp4");
 
-        let recording = start_window_video_recording(foreground_window(), &path).unwrap();
+        let recording =
+            start_window_video_recording(foreground_window(), &path, Cursor::Shown).unwrap();
         std::thread::sleep(Duration::from_secs(1));
         stop_video_recording(recording).unwrap();
 
@@ -384,7 +408,7 @@ mod tests {
         let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
         let path = std::env::temp_dir().join("sss_video_no_such_window.mp4");
 
-        let result = start_window_video_recording(NO_SUCH_WINDOW, &path);
+        let result = start_window_video_recording(NO_SUCH_WINDOW, &path, Cursor::Shown);
 
         assert!(result.is_err());
         assert!(!path.exists(), "no file must be written");
@@ -424,7 +448,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let _tone = play_test_tone().unwrap();
 
-        let recording = start_video_recording(&dir.join("video.mp4")).unwrap();
+        let recording = start_video_recording(&dir.join("video.mp4"), Cursor::Shown).unwrap();
         let expected = recording.sample_rate as usize * usize::from(recording.channels);
         std::thread::sleep(Duration::from_secs(1));
         let samples = stop_video_recording(recording).unwrap();
@@ -434,6 +458,19 @@ mod tests {
             samples.len().abs_diff(expected) <= expected / 5,
             "Expected about {expected} samples, but got {}",
             samples.len()
+        );
+    }
+
+    // カーソルを映さない指定は、キャプチャの設定でカーソルなしになる。映す指定は、カーソルありになる。
+    #[test]
+    fn a_hidden_cursor_becomes_the_setting_without_the_cursor_and_a_shown_one_with_it() {
+        assert_eq!(
+            CursorCaptureSettings::from(Cursor::Hidden),
+            CursorCaptureSettings::WithoutCursor
+        );
+        assert_eq!(
+            CursorCaptureSettings::from(Cursor::Shown),
+            CursorCaptureSettings::WithCursor
         );
     }
 

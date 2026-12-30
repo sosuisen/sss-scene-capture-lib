@@ -94,6 +94,7 @@ fn from_time_span(span: TimeSpan) -> Duration {
 mod tests {
     use super::*;
     use crate::tests::AUDIO_DEVICE;
+    use crate::video::Cursor;
     use crate::video::start_video_recording;
     use crate::video::stop_video_recording;
     use std::path::Path;
@@ -104,7 +105,7 @@ mod tests {
         let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
         std::fs::create_dir_all(dir).unwrap();
         let path = dir.join("source.mp4");
-        let recording = start_video_recording(&path).unwrap();
+        let recording = start_video_recording(&path, Cursor::Shown).unwrap();
         std::thread::sleep(Duration::from_secs(seconds));
         stop_video_recording(recording).unwrap();
         path

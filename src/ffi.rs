@@ -8,6 +8,7 @@ use crate::save_mp3;
 use crate::save_wav;
 use crate::start_recording;
 use crate::stop_recording;
+use crate::video::Cursor;
 use crate::video::VideoRecording;
 use crate::video::capture_window;
 use crate::video::list_windows;
@@ -48,6 +49,10 @@ pub const SSS_ERR_PANIC: i32 = 99;
 pub const SSS_FORMAT_WAV: i32 = 0;
 pub const SSS_FORMAT_MP3: i32 = 1;
 
+// カーソルのコード。
+pub const SSS_CURSOR_HIDDEN: i32 = 0;
+pub const SSS_CURSOR_SHOWN: i32 = 1;
+
 // 録音を始め、IDを返す。失敗したら0を返す。
 #[unsafe(no_mangle)]
 pub extern "C" fn sss_start_recording() -> u64 {
@@ -63,12 +68,15 @@ pub extern "C" fn sss_start_recording() -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn sss_start_video_recording(video_path: *const c_char) -> u64 {
+pub extern "C" fn sss_start_video_recording(video_path: *const c_char, cursor: i32) -> u64 {
     std::panic::catch_unwind(|| {
         let Some(video_path) = path_from_c(video_path) else {
             return 0;
         };
-        let Ok(recording) = start_video_recording(video_path) else {
+        let Some(cursor) = cursor_from_code(cursor) else {
+            return 0;
+        };
+        let Ok(recording) = start_video_recording(video_path, cursor) else {
             return 0;
         };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
@@ -104,12 +112,20 @@ pub extern "C" fn sss_stop_recording(id: u64, format: i32, path: *const c_char) 
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn sss_start_window_video_recording(window: i64, video_path: *const c_char) -> u64 {
+pub extern "C" fn sss_start_window_video_recording(
+    window: i64,
+    video_path: *const c_char,
+    cursor: i32,
+) -> u64 {
     std::panic::catch_unwind(|| {
         let Some(video_path) = path_from_c(video_path) else {
             return 0;
         };
-        let Ok(recording) = start_window_video_recording(window as isize, video_path) else {
+        let Some(cursor) = cursor_from_code(cursor) else {
+            return 0;
+        };
+        let Ok(recording) = start_window_video_recording(window as isize, video_path, cursor)
+        else {
             return 0;
         };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
@@ -239,6 +255,14 @@ pub extern "C" fn sss_capture_primary_monitor(path: *const c_char) -> i32 {
 }
 
 type SaveFn = fn(&[f32], u32, u16, &Path) -> Result<(), Box<dyn std::error::Error>>;
+
+fn cursor_from_code(code: i32) -> Option<Cursor> {
+    match code {
+        SSS_CURSOR_HIDDEN => Some(Cursor::Hidden),
+        SSS_CURSOR_SHOWN => Some(Cursor::Shown),
+        _ => None,
+    }
+}
 
 fn save_fn(format: i32) -> Option<SaveFn> {
     match format {
@@ -413,7 +437,7 @@ mod tests {
         let video = std::env::temp_dir().join("sss_ffi_test_start_video.mp4");
         let c_video = CString::new(video.to_str().unwrap()).unwrap();
 
-        let id = sss_start_video_recording(c_video.as_ptr());
+        let id = sss_start_video_recording(c_video.as_ptr(), SSS_CURSOR_HIDDEN);
 
         assert_ne!(id, 0);
         let recording = VIDEO_RECORDINGS.lock().unwrap().remove(&id).unwrap();
@@ -430,7 +454,7 @@ mod tests {
         let c_video = CString::new(video.to_str().unwrap()).unwrap();
         let c_sound = CString::new(sound.to_str().unwrap()).unwrap();
         let _tone = play_test_tone().unwrap();
-        let id = sss_start_video_recording(c_video.as_ptr());
+        let id = sss_start_video_recording(c_video.as_ptr(), SSS_CURSOR_SHOWN);
         std::thread::sleep(Duration::from_millis(500));
 
         let code = sss_stop_video_recording(id, SSS_FORMAT_MP3, c_sound.as_ptr());
@@ -447,7 +471,26 @@ mod tests {
     // sss_start_video_recordingは、パスがNULLのとき0を返す。
     #[test]
     fn sss_start_video_recording_returns_zero_for_null_path() {
-        assert_eq!(sss_start_video_recording(std::ptr::null()), 0);
+        assert_eq!(
+            sss_start_video_recording(std::ptr::null(), SSS_CURSOR_SHOWN),
+            0
+        );
+    }
+
+    // sss_start_video_recordingは、カーソルのコードが不正なとき0を返し、動画を書かない。
+    #[test]
+    fn sss_start_video_recording_returns_zero_for_an_invalid_cursor_code() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = std::env::temp_dir().join("sss_ffi_test_bad_cursor.mp4");
+        let c_video = CString::new(video.to_str().unwrap()).unwrap();
+
+        let id = sss_start_video_recording(c_video.as_ptr(), 99);
+
+        assert_eq!(id, 0);
+        assert!(
+            !video.exists(),
+            "an invalid cursor code must not write a file"
+        );
     }
 
     // 無効なIDでsss_stop_video_recordingを呼ぶと、SSS_ERR_INVALID_IDを返す。
@@ -468,7 +511,7 @@ mod tests {
         let sound = std::env::temp_dir().join("sss_ffi_test_bad_arguments.wav");
         let c_video = CString::new(video.to_str().unwrap()).unwrap();
         let c_sound = CString::new(sound.to_str().unwrap()).unwrap();
-        let id = sss_start_video_recording(c_video.as_ptr());
+        let id = sss_start_video_recording(c_video.as_ptr(), SSS_CURSOR_SHOWN);
 
         let bad_format = sss_stop_video_recording(id, 99, c_sound.as_ptr());
         let null_path = sss_stop_video_recording(id, SSS_FORMAT_WAV, std::ptr::null());
@@ -559,7 +602,11 @@ mod tests {
         let c_video = CString::new(video.to_str().unwrap()).unwrap();
         let c_sound = CString::new(sound.to_str().unwrap()).unwrap();
 
-        let id = sss_start_window_video_recording(foreground_window(), c_video.as_ptr());
+        let id = sss_start_window_video_recording(
+            foreground_window(),
+            c_video.as_ptr(),
+            SSS_CURSOR_HIDDEN,
+        );
 
         assert_ne!(id, 0);
         assert_eq!(
@@ -576,11 +623,32 @@ mod tests {
         let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
         let video = CString::new("unused.mp4").unwrap();
 
-        let missing = sss_start_window_video_recording(NO_SUCH_WINDOW, video.as_ptr());
-        let null_path = sss_start_window_video_recording(foreground_window(), std::ptr::null());
+        let missing =
+            sss_start_window_video_recording(NO_SUCH_WINDOW, video.as_ptr(), SSS_CURSOR_SHOWN);
+        let null_path = sss_start_window_video_recording(
+            foreground_window(),
+            std::ptr::null(),
+            SSS_CURSOR_SHOWN,
+        );
 
         assert_eq!(missing, 0);
         assert_eq!(null_path, 0);
+    }
+
+    // sss_start_window_video_recordingは、カーソルのコードが不正なとき0を返し、動画を書かない。
+    #[test]
+    fn sss_start_window_video_recording_returns_zero_for_an_invalid_cursor_code() {
+        let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
+        let video = std::env::temp_dir().join("sss_ffi_test_window_bad_cursor.mp4");
+        let c_video = CString::new(video.to_str().unwrap()).unwrap();
+
+        let id = sss_start_window_video_recording(foreground_window(), c_video.as_ptr(), 99);
+
+        assert_eq!(id, 0);
+        assert!(
+            !video.exists(),
+            "an invalid cursor code must not write a file"
+        );
     }
 
     // sss_crop_videoは、動画とMP3を指定パスに書き、SSS_OKを返す。
@@ -594,7 +662,7 @@ mod tests {
         let sound_out = CString::new(dir.join("cropped.mp3").to_str().unwrap()).unwrap();
         {
             let _audio = AUDIO_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
-            let id = sss_start_video_recording(source.as_ptr());
+            let id = sss_start_video_recording(source.as_ptr(), SSS_CURSOR_SHOWN);
             std::thread::sleep(std::time::Duration::from_secs(2));
             sss_stop_video_recording(id, SSS_FORMAT_WAV, sound.as_ptr());
         }

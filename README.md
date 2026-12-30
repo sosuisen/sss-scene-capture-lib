@@ -73,8 +73,8 @@ save_mp3(&samples, sample_rate, channels, Path::new("sound.mp3"))?;
 
 | 関数 | 役割 |
 | --- | --- |
-| `start_video_recording(path)` | プライマリーモニターの映像とシステムサウンドを、`path`のMP4に録り始める |
-| `start_window_video_recording(handle, path)` | 指定したウィンドウの映像とシステムサウンドを、`path`のMP4に録り始める |
+| `start_video_recording(path, cursor)` | プライマリーモニターの映像とシステムサウンドを、`path`のMP4に録り始める |
+| `start_window_video_recording(handle, path, cursor)` | 指定したウィンドウの映像とシステムサウンドを、`path`のMP4に録り始める |
 | `stop_video_recording(recording)` | 録画を止めてMP4を閉じ、f32のサンプル列を返す |
 | `list_windows()` | 録れるウィンドウのハンドルとタイトルの一覧を返す |
 | `crop::crop_video(source, start, end, video_out, sound_out)` | 動画の`start`から`end`までを、`video_out`のMP4と`sound_out`のMP3に切り出す。エンコードし直さないので、切る位置は外側のキーフレームに合わせる |
@@ -86,7 +86,7 @@ use sss_scene_capture_lib::save_mp3;
 use sss_scene_capture_lib::video::*;
 use std::path::Path;
 
-let recording = start_video_recording(Path::new("video.mp4"))?;
+let recording = start_video_recording(Path::new("video.mp4"), Cursor::Hidden)?;
 let sample_rate = recording.sample_rate;
 let channels = recording.channels;
 // ...記録中...
@@ -94,6 +94,7 @@ let samples = stop_video_recording(recording)?;
 save_mp3(&samples, sample_rate, channels, Path::new("sound.mp3"))?;
 ```
 
+- `cursor`は、マウスカーソルを動画に映すかどうかである。`Cursor::Shown`は映し、`Cursor::Hidden`は映さない。
 - 映像はH.264、60fps、30Mbpsで、解像度はモニター、またはウィンドウのままである。幅と高さが奇数のときは、1px切り捨てる。
 - 動画の大きさは、最初のフレームで決まる。録画中にウィンドウの大きさを変えると、はみ出た部分は切れ、足りない部分は黒くなる。
 - 録画の開始は、最初のフレームが届くまで待つ。5秒待っても届かないとき（最小化したウィンドウなど）は、エラーを返す。
